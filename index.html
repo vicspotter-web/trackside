@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trackside</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,sans-serif;display:flex;height:100vh;height:100dvh;color:#1c2430}
+#side{width:380px;overflow:auto;padding:10px;background:#f4f5f7;border-right:1px solid #ccd}
+#map{flex:1}
+h1{font-size:17px;margin:0 0 8px}h2{font-size:14px;margin:14px 0 6px}
+label{display:block;font-size:12px;margin-top:6px}
+select,input,textarea,button{font:inherit;padding:4px 6px}
+select,textarea,.wide{width:100%}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:end}
+.card{background:#fff;border:1px solid #dde;border-radius:6px;padding:7px 9px;margin-bottom:6px}
+.card small{color:#566;display:block}
+.spot{cursor:pointer}
+.photo{display:block;margin-top:6px}.photo img{width:100%;height:auto;min-height:20px}
+.leaflet-marker-icon.sunicon{background:none;border:0;pointer-events:none!important}
+.sunicon .handle{pointer-events:auto;cursor:move}
+.sunicon svg{overflow:visible;font:bold 13px system-ui,sans-serif}
+#sunPanel{background:#fff;border-radius:8px;padding:8px 10px;width:min(300px,80vw);box-shadow:0 1px 6px rgba(0,0,0,.4)}
+#sunPanel input{width:100%}
+#sunPanel #sunBar{height:14px;margin:0 8px;border-radius:3px;border:1px solid #888}
+#sunPanel details{max-height:30vh;overflow:auto;margin:4px 0}
+.phase{display:flex;gap:6px;align-items:center;width:100%;border:0;background:none;padding:2px;text-align:left;font-size:12px;cursor:pointer}
+.phase.now{background:#e7ecf5;font-weight:700}
+.phase i{width:12px;height:12px;border-radius:2px;border:1px solid #888;flex:none}
+#meBtn{background:#fff;border:2px solid rgba(0,0,0,.3);border-radius:4px;padding:6px 9px;font-weight:600;cursor:pointer}
+#logMapBtn{background:#7b2cbf;color:#fff;border:2px solid #fff;border-radius:4px;padding:8px 10px;font-weight:700;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+#pickBar{display:none;position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2100;background:#7b2cbf;color:#fff;padding:8px 14px;border-radius:6px}
+#lModal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;z-index:2000;align-items:center;justify-content:center}
+#lModal form{background:#fff;padding:14px;border-radius:8px;width:min(360px,94vw);max-height:92vh;overflow:auto}
+#logs ol{margin:4px 0;padding-left:18px;font-size:12px}
+#sun{background:#fff4d6;border-radius:6px;padding:7px 9px;margin-top:8px}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;z-index:2000;align-items:center;justify-content:center}
+#modal form{background:#fff;padding:14px;border-radius:8px;width:min(340px,92vw)}
+@media(max-width:700px){body{flex-direction:column}#side{width:100%;height:52%;order:2;border:0}#map{flex:none;height:48%}}
+</style>
+</head>
+<body>
+<div id="side">
+  <h1>Trackside</h1>
+  <button type="button" id="sunBtn" class="wide" style="margin-top:6px" aria-pressed="false">&#9728; Sun overlay</button>
+  <label>Date <input type="date" id="date" value="2027-01-11"></label>
+  <label>Corridor<select id="corridor"></select></label>
+  <label>Train<select id="train"></select></label>
+  <div class="row">
+    <label>From <input type="time" id="from" value="00:00"></label>
+    <label>To <input type="time" id="to" value="23:59"></label>
+      </div>
+  <label><input type="checkbox" id="daylight"> Daylight movements only</label>
+  <label><input type="checkbox" id="byDay" checked> Hide trains not usually run on this weekday</label>
+  <div id="sun"></div>
+  <h2>Spots near you</h2>
+  <label>Measure from<select id="nearSel"><option value="me">My location</option><option value="map">Map centre (camera)</option></select></label>
+  <small id="nearFrom" style="display:block"></small>
+  <div id="near" style="margin-top:6px"></div>
+  <button type="button" id="nearMore">Show more</button>
+  <h2>My train log</h2>
+  <button type="button" id="logBtn">+ Log a train</button> <button type="button" id="logExport">Export log (.csv)</button>
+  <div id="logs" style="margin-top:6px"></div>
+  <h2>Scheduled patterns</h2><div id="trains"></div>
+  <h2>Photo spots</h2>
+  <small>Click the map to add a spot.</small>
+  <label>Import .kml <input type="file" id="kml" accept=".kml"></label>
+  <button type="button" id="export">Export my spots (.kml)</button>
+  <div id="spots"></div>
+  <h2>Data notes</h2>
+  <div class="card"><small>Schedules are patterns from logs to 24 Oct 2026, not a timetable. Check live sources on the day. Stay outside the rail corridor and off private land.</small></div>
+</div>
+<div id="map"></div>
+
+<div id="pickBar"></div>
+<div id="lModal">
+  <form id="lForm">
+    <h2 id="lTitle">Log a train</h2>
+    <label>Run number<input class="wide" id="lRun" placeholder="e.g. 6MC5, 5571, 8877" autocapitalize="characters"></label>
+    <label>Locomotives<input class="wide" id="lLocos" placeholder="e.g. 4815, S311, 4843"></label>
+    <label>Wagons<input class="wide" id="lWagons" placeholder="number and type"></label>
+    <label>Origin<input class="wide" id="lOrigin"></label>
+    <label>Destination<input class="wide" id="lDest" placeholder="town or place name"></label>
+    <div class="row"><button type="button" id="lPickDest">Pick destination on map</button></div><small id="lDestPicked"></small>
+    <label>Speed (km/h, 0 if stopped)<input class="wide" type="number" id="lSpeed" min="0" max="200"></label>
+    <label>Time seen<input class="wide" type="datetime-local" id="lTime" required></label>
+    <label>Notes<input class="wide" id="lNotes"></label>
+    <small id="lWhere"></small>
+    <div class="row"><button type="button" id="lGps">Use my location</button><button type="button" id="lPick">Pick on map</button></div>
+    <div class="row" style="margin-top:8px"><button type="submit">Save</button><button type="button" id="lCancel">Cancel</button></div>
+  </form>
+</div>
+
+<div id="modal">
+  <form id="form">
+    <h2>New photo spot</h2>
+    <label>Name<input class="wide" id="fName" required></label>
+    <label>Corridor<select id="fCorr"></select></label>
+    <label>Notes<textarea id="fNotes" rows="3"></textarea></label>
+    <div class="row" style="margin-top:8px">
+      <button type="submit">Save</button>
+      <button type="button" id="cancel">Cancel</button>
+    </div>
+  </form>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="spots.js"></script>
+<script>
+'use strict';
+function $(id){return document.getElementById(id);}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+
+var CORR = {parkes:'Central West (Parkes / Manildra)', kelso:'Kelso / Blue Mountains', nw:'Gunnedah / Werris Creek', light:'Werris Creek / Murrurundi (light engines)', hunter:'Hunter Valley', riv:'Appleton Dock / Riverina', wa:'Western Australia', mine:'Other'};
+
+/* Services: id, corridor, name, from time, to time, median, weekdays (0=Sun; null=any), detail */
+var SERVICES = new Array();
+function svc(id,corr,name,a,b,med,days,info){SERVICES.push({id:id,corr:corr,name:name,a:a,b:b,med:med,days:days,info:info});}
+var PL='Locos: 48, 49, C, S312, B61, G, GM, 442, SSR, MAN (rare T386/T381).';
+svc('w-out','parkes','8871/8873/8875 empties: depart Parkes','01:00','09:30',null,null,'Daylight wave 06:15-09:30. About 60% Narromine/Coonamble, 27% Bogan Gate/Condobolin, 11% Forbes. '+PL);
+svc('w-in','parkes','8870/72/74/76 loaded: arrive Parkes','14:00','20:30','16:45',null,'About 85-90% continue east to Manildra the same afternoon; about 18% Dubbo/Orange loop or overnight. '+PL);
+var KL='Locos: C502-C510 + BRM002, often paired.';
+svc('8877','kelso','8877: depart Kelso','04:00','05:15','04:30',null,'Arrives Manildra 06:45-08:30 (median 07:35). '+KL);
+svc('8878','kelso','8878: depart Manildra','10:00','13:30','11:05',new Array(1,3,5),'Arrives Kelso 13:15-16:45 (median 14:35). About 3x a week, typically Mon/Wed/Fri. '+KL);
+svc('8178','kelso','8178 Kelso Flyer: Kelso to Lithgow (Sat)','10:30','13:15',null,new Array(6,6),'Weekday runs are overnight. '+KL);
+svc('1877','kelso','1877 Kelso Flyer: Botany to Kelso (Sun)','08:30','16:15',null,new Array(0,0),'Lithgow about 13:15. '+KL);
+var NL='Locos: L277, 44223, 44220, 602, 4532, RL301-307, MM02, 869, 4908.';
+svc('5571','nw','5571/5573 empties: depart Werris Creek','15:20','23:30','19:15',null,'Logged shares: 31% before 19:15, 51% before 20:00 (conflicts with the 19:15 median). '+NL);
+svc('5570','nw','5570 loaded: depart Gunnedah','21:20','01:15','23:10',null,NL);
+svc('5572','nw','5572 loaded: depart Gunnedah (median only)','18:30','18:30','18:30',null,'No range logged. '+NL);
+svc('man','nw','Branch grain: Walgett/Merrywinebone/Moree to Bellata','07:15','14:00',null,null,'MAN001-MAN017 only.');
+var LL='Locos led by L277, 44223, 44220, RL302.';
+svc('l1','light','Light engine Murrurundi to Werris Creek (114 runs)','07:45','12:15','09:15',null,LL);
+svc('l2','light','Light engine Gunnedah to Werris Creek (44)','10:35','17:35','14:00',null,LL);
+svc('l3','light','Light engine Werris Creek to Gunnedah (27)','06:00','15:50','11:45',null,LL);
+svc('l4','light','Light engine Werris Creek to Murrurundi (25)','05:50','08:35','06:45',null,LL);
+svc('l5','light','Banker loop Werris Creek-Ardglen-Werris Creek (14)','05:35','08:55','06:30',null,LL);
+svc('l6','light','Light engine Murrurundi to Gunnedah direct (13)','08:05','11:25','09:20',null,LL);
+var RL='SSR: CLP9, CLP12, CLF3, CLF2, C508, C503, CF4404/4405, BRM001/002, N451/457/469.';
+svc('mc','riv','1MC5-5MC5 empties: depart Appleton Dock','20:30','02:30',null,null,'Arrive NSW silos 06:00-16:45. '+RL);
+svc('mcA','riv','1MC5-5MC5 empties: arrive NSW silos','06:00','16:45',null,null,'The Rock 45.6%, Harefield 23.3%, Oaklands 14%, Narrandera/Leeton 9.8%, Cootamundra 5.7%. '+RL);
+svc('cm','riv','2CM4-6CM4 loaded: depart NSW','14:30','18:30',null,null,RL);
+svc('cmA','riv','2CM4-6CM4 loaded: arrive Appleton Dock','00:30','09:30',null,null,'Daylight arrivals 06:00-09:30 most likely if loaded north of Junee or departed after 17:30, especially Fri/Sat (5CM4/6CM4). '+RL);
+
+var SPOTS = new Array();
+/* Photo spots from the supplied KML */
+SPOTS.push({"name": "Glennies Creek Road Rail Level Crossing", "lat": -32.4567193, "lng": 151.1124004, "notes": "Works in both directions and works on both sides for up trains. Can also provide good mountain backdrop on the up. Photos by GHGKGP", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhygKZ4oRLcNUpQccMZX_Bv_borwbPTG32fXZs57DDPKxjeRCkh5zGXyh2-SIhWfd4CLJJUcr2Is_r4Svsp5sMSMus3f10qF4od5m2INVzLAelAGTFuBz4CxK8_c4HJBAO5z-BqSmUC90iF1Ir6CkFe74nX1qmyaM9YzX12xZDON0Y_Rr5JHvTyALv9AKLbfniUZqwMKwkJCaWfiTPKBeMkH7X7vAoGWIyh73xuCzH5yEtlD6QLTNZ9AwU?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiVFQtw6_WXxwWXVuqJ6yWfjeAuR3rqzsG8XypRaHoI8yhjnSfUotpIAoEL-x8FfNnURW_akcLjj7CYLB-Pcs8Ee3kxD-sfQQvLDKG8bdfyXUDcQ_HJfbJ6BHCtllyGdXmg75F1078AcMeLUgXirQpRroPWxIeJ0bXreTkjXRML5RFdkVcwonp1Ff3AsvWOtBlByJyqCZrYHHmuebrsE_sOwU49brT93Fk2Ue5uem7N8IiwHaf1UIxLy0o?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Hebden Road Descent", "lat": -32.3530633, "lng": 151.0015154, "notes": "Only works for trains on the down. A unique shot but requires pulling over on a main road. Only street view photo avaliable.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjUIAoeNfa5CBvELQKBCr7icwlw26szIySMeOavy2KZRowBVmOdn9zGcZ9UDDj2HrdXuqecs0d2i8sAXzTbFJ19TjUDPmPIDKwtYqoSPH7Cnr7AMbjlHl1L5ySqTpvlUz7M3jsp_qPcOxo4Ypd1wEj-nQR6CAqBHvz1-e-cOtjP6ktOQBF6wTU5ClCgNZ47oPYRCL8z4ty81C8T1eT2wDeRdUEStVWj8oD6qeKKV_4dHefn8q8RIiUorMk?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Grasstree Station/Off Muscle Creek Road Rail Level Crossing", "lat": -32.286483, "lng": 150.96227, "notes": "Only works in down direction. Photos sourced from Drivers View videos to estimate projected photo.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZg-qgdSGAplNRqa166xTTh7NBe1-suWlk79h-zDLmVlBbYqFs1FCY3Hupfexob2QNKRS5sjemCQ3VDeMKfTXK4SMo6L7BWbflarDRbHkNQvKhSUOCHyAk7xgyASZyO6oQ8xaIxyr1qAqRUCglwG9fEuoga-cieQ-gtLpmjzyx4KNvLrr3HrenuM0DfvYTYgDd4DgBGb48Ph_agOSgIHb8ODWyM4NHubkVELgQt1ymViz1Fjt2xBNbgTOsA?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Muswellbrook Footcrossing", "lat": -32.2584642, "lng": 150.8889075, "notes": "Known to work in down direction but most likely also works in up direction. Can park on either side as it is accessible from both sides. Only street view imagery avaliable.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZg5OrtYkgx997u6bygh1xYC79vnVz7zQo_t98QY2O3GxYDkPxtyeq0GhEdX92niMLwI7J44GttQiKSfZovD8oMPxzqb9QJ3fZ1_zcYykpINwvc69k0qHokEmBgRk3eKXgWq_NU2KFpayn0fzg1WKdXVyq8gRxvXAYsrOojjQw-nEgJYbkT2yycIb7UU5B30fZed1AQPu3JQUbkyhhukkvPZIrMVz1RFTmDAzr4it5UmGTxje8W9FKD23SM?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Perth Street Bridge", "lat": -32.1725744, "lng": 150.8932404, "notes": "Bidirectional, photo is for down direction. Both photos by Brian Atkins.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhMfjJdJ9W-9g1Tvuxsa_6JBD56WhPNSaRlwiueRMrIE58LZL_GSBGp3EvewxjrUXlim93pZkYdpw7bDlgEj4UyJjtdGDktQc8io_ke4KGVxjPQQtlqGModFr946OjqlDfrgb5CKwC7NnxtfF0ZPvFSL8hGQj3SdM4sH_waEVQeK1d326W4LuALQVhKyfyXHyetzhYN-FWQD47QTvltlQK6yNqEzxAsr89g13Y9wWZRCvaWQ_E6HAx1KVM?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZg-LuAp5A0DDnZi60uTzrtVOnyYtdcV31vS4GVGTNPNh3EOc6_kwyOR3_G4_0OWU7eyB4mQBBsE6EKx3g6p34LPC9861enARiruf7q_RlrNOjn0sfTR7785cb_X-vLdzXzcXutN8LAVMsARCRk8qZdDtuKEFxTm6WLV2Uikkd3P_Gva-I5WvslA84sBif0ByztgE_vtr8TBWU-P-gpweQzZ65v5Xc0_SPqV1fbLIedHNdIO2TeNGVYZbWQ?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Segenhoe Road Rail Level Crossing", "lat": -32.144775, "lng": 150.8827889, "notes": "Bidirectional. Down photo by Jim Dean. Requires waiting for full train to pass before entering highway.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiXhlK7SuyOGttRZrOXCRuwuZkjfbkKD0uE0E8SSDwdCZyqWCO3K2iJmiTir0xKW6sHFDjs63TxoARr9YMMUOGbmyJ33lj8qPp-MfAa--E_hUqVxiCCqRkcQYltq2OHNrAi3tzBIFaJ8I6LhwkQ5L1vr3wlilVxqqxM2bgZ057LkQAUM2ALnDEz6ZFz94WfCrKdMv8Q-1BviVDOnudfqSAOJhyBhDwBzBWmnUCkYwQ3ggEgujLZBcgWJpY?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Mareeba Road Rail Level Crossing", "lat": -32.3740989, "lng": 151.0258524, "notes": "Bidirectional. For up shot, you need to walk infront of all relevant obstructions. Down shot on east side requires no obstruction avoidance. Down photo by Matty Allen.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiSd9yo5lv7SB4IlT1aIGvoDEuFn6z1DcVGD9txM4hglFCKs9babron-CnoNKxal7PBCBmnoBLAEvfeeon0HSw_1gizlABX9UK1JQs4iarkzAN_KTWFqIRWhA-arHI0KlomWFw3e1joziTHb6XPNMTMQYkLhgCFoY4pKLYdyNLOoH6chDypIvimDLWYWSO7tq-oDBhRNd76TbcxOEtqMJYcWC5UBfZElxfgBVlM9e7U0KCm6sGv-bCTQZ0?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Gateleys Road Rail Level Crossing", "lat": -31.894299, "lng": 150.880471, "notes": "Photos by GHGKGP (2), Brian Atkins. Bidirectional but down gives a good shot. Highway/eastern side gives a better shot for the down. but both sides can be used for up.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjr4INowdYtDFwgORKWi036uEVCusqvwN4VhGlOzH1_KBAu7KIsElA_IncRjP3KSmG9QmNqSpJFhqqSMk9J31GqtNYqBoWjf4A83jHJQ4iZ92qkfeLznYl7igJ2aXtpWdVTW2pwUlciT_kRWWEVyv_yaGHZ9TuUVR4J0nnwOH9u2Kd2PPazkwEhCYdMwwKaXBZcvb_h1hOCBrjuVnC-nqcctMPrHNgYQD-3R7OS1A0ExFM7al8DuwFbDfw?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhIoCQDeR2LkIWanRObdMFtKVGR8hZJzW58zUkBEl4kbQOOqQz2uTAC3nznOWS1wd43YWEHw9sO2AA-gW5zELkzQmqIPlmB2AMha3_fGIWrWxA6EeGHfmIgY5UFy4cZB_jdXkv2Qa8Y21MoU8mZ44LfF6DaEMtUuCvETOM4Jg2299mSJmcZdU9eGvOXBr9f7B4XWNs2gwPRsqLANs6Hmkv4t5hqrR8SG2NV61RpMD6FxNB2-vUJ-TPFlxw?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhNeuI32uz4RHLZjSJjLGdbr-cf5znVxwXPrx9waFoeHffLRQCQYoen1l_t7kAtc2KTRhGwqnMidRwPCM_nmX3Y7kD-2Qr71WZ1Rk8bdK8SFbYZ5wBtoaa_kI9uFAmHbIF5v-yz_lO1VeZLKmB36OHUnFAsw8kA5dzI2jHHh8-LxuFieh48d9g5dMJjq_EBFxYFzoxU3jCjvqqeP6T4i_BxvO3fo_Z9Qs1GerOYStQgHLcfPocME_BlGSg?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Livingston Street Rail Level Crossing", "lat": -31.8837688, "lng": 150.8811873, "notes": "Bidirectional. For up shots, you need to walk slightly north of the crossing for the shot which is featured as the first photo. For the down, you need to walk south to avoid the billboard. Photos by Henry Owen and down shot sourced from street view imagery.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZinQIV6PHlvxjZV8id1LpAJjq4ucBN56ufP-kbTdfZZsaZqXuvEsKm5urHaKMkKXhCRC-4I7baOWcPglP04WwEFiryYV4t3lLL150hX5V9WI8YSRNC9JOpqa-f_v54FEmvdwo9otKclzSdaUpQpANUgJkLIrT9gtncCt4DXzGPsd3FAJVnfsHqURYGXQflGw7lIkxVD0X7c2JZYeqRE7Yn_5Pce3a-T_iH5nCaiXjMV0UZb1u7jpj7k8kg?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjfFuVSGJdkUAOzgqf37IcRHMfBb17RRBkLYrcoBX4nsxAOXVa1qbXyT3jnmVmwh-xFilzeLidP5c4vuISTnPjWc-DBVhUGtTFOZJw0t0g4eDyAIRY02KyL91Ihfs0gFEQgwrq8gEcr9NpUO-N1ARi206_QtoTG1ZB59ToYP6bNOAQDm6S-30yy3mI7_wYLuqICQRHk-M1xZn7f0HbKjwvDM_rg_GKqxc4XYzFs7N5EslMx1qeH_4bKK6c?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Wingen Aerial Shot", "lat": -31.8974724914036, "lng": 150.881672028792, "notes": "Absolutely stunning shot and is only a short detour from New England Highway allowing quick resume of chase. Only works in the down direction. Photo by Lewis Rosenbauer.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZj-ZvaxUviGK_SNHfKidxPOx3awuA3bDPrE1RfDzvvo7vrqn7chYlKeXjm9EjIAkmS_crpFhEUbJsTlGzyDGY-zXHIUa3VzpYzOxnbEEot_Bs_GauF_x0hXyOzD4na5na2eufXWwyi_yjv0hosmZL2Mtfj1DB0AKIpPXQNyReDwk3NK5Brw9L1SGCQlenP9pvgGx1xQpPA4qAizN2I038tufBHTkw6FiuewKudih2hga2VmYiWS4Nbv3ac?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Blandford South Embankment", "lat": -31.8055572929958, "lng": 150.91953707233, "notes": "Down direction and requires parking on New England Highway", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgq0PsuuH1o4JQ85H8ep6UbP3j6YFf-itS-0Df5Xwqqldx754PA0OnDvW4djLeZ4FNHyTAt-qxEkKe_8a4JiqnQtT2V-tcNSCcan8Lvc3f_B41Upll9sja0G-TTaDGoZRibbuNeaUPynsi0Od34up7IxKKnHtrGX0gogDFaVjli8IGJkTBBDTvZBp-3bQngpnPpAsFX4T_OnsEFPwIc1hjDUmlQb3EeWqC-QiI-d-HPS6LMbAYxZ-wKEtM?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Blandford South Embankment Up", "lat": -31.8085751, "lng": 150.9208561, "notes": "Up direction and requires parking on New England Highway", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjgT6nhORBGQFbTs1_wAjbH7v4p4ALd74kJs56TPBqs_VHOoOshPCfVwZN-KOkMtcpYuNRC4uSsMV9eD4h4TiPXR5iB0_O6sbGnokuCID2x17KV0dII7mMCJiFXILi38QK_mUwFPh3ucMr3fnoueRMFO5dJtZEexPctZYuk1-otL8_X-tPiXQJ9u4znFEC9LgQJr0o2HzPrIwWFXcuM_HBJiizYFQbRAQzNN1nwqW6EVoGWRKtBWMzw6Yo?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhYaYIu8sXnJIsuKjMeZSuYRrqR0nzrNmkuoL8a69LBbiNolAJj3svaH-iAuj_bCHyAh_hROG7ob7qPPw3oUD5UDiF8Q073CgSHswKm1pIChtXX0CqFZkNf1i3dzsud2OFCA2WE9nT4HtxeWge16DMQrw1mZl-_nrsCbVzad_0K9t3f9we4HSdy1LY9vk2_Q3iheG8U_5VFrLr0oqqB7mhHtJQ9F3wSbAMG_EZtjstkBkkrpruQcA55O3s?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Blandford South 2", "lat": -31.7940174349673, "lng": 150.905933208916, "notes": "Unique shot - only works for down direction", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjoQTyDyOIYOMg5doKBUK6VIkcUpiBavBMvJyo6u_-4Pi_5-MXwb6_jkN5lIiDGTCVs0r78vQzwn7bJwKCD6Nqe3f56h_Tn3JdOjQZ6xapYSk0xXdN_Mqi9ZpBtCJDY7B7YZHxiNeY8nh96U9U-SOj1o6RABDxCxYlK661IKKTn3uuouZzd-DfRdXabkT4jO6iKP9hAgEeRwOSHQh6ustaxSoYGSzsqdrdZF7IBT6S9D5MfvY4xy0Lbf88?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "White Street / Old North Road Rail Level Crossing", "lat": -31.7929699, "lng": 150.902528, "notes": "Only works in down direction", "user": false, "corr": "light"});
+SPOTS.push({"name": "Page Street Embankment", "lat": -31.7885745982443, "lng": 150.896693627347, "notes": "Only works in up direction", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhGrJRwrXx3zrTD1x97pQ5CvRdiX_4t_EAy5zlPx940Wtt3mhJ2ZU6k47wqk0m2TbJbkRuw8cHVICfgkyRzT4kb8yIcwX23NHHjUzJxVLsAXv8yMwkwocL6otgjwXbEOtB9MTj5CpTlm9w-PAOoyrCe--l-jQ0CqCF1WryjuYK2HlHmZlvDChHyOf5_NZpbBW9NhHjWXl3ZW3IwEtCAtOecs9Z59Pzw4zndpeO1zmBmD982xHQ84eM1ysI?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Murrurundi Footbridge", "lat": -31.7685545, "lng": 150.839808, "notes": "Photos by Paul_Leader and Deano_305. Works in both directions but shot can be worse/better depending on what track is used. Bidirectional.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgx4IkibqWW2xG3XRx_w1dKPTRFRBvYK1rZVCCti16GYH4gaY8YoFzv9j9ppoVx6f59i11D4KXXUmS_zVN_B90K03rui3odbUmCKNjyqk6F294C9WGVDE0iPV_YB_tOJc7Gg0lRQV3kO1DNgS4l6mzrKH0muLTFzQe3ecgE_DWVSrigYXguqDbw4YdkUDQ0F-ZnmUD_4nCAeEI-unCwgITHZTGzee3JMnz1TFP6-YpKCEHfFrGKeXyoEV0?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZj3Fya9gZnS57WykePTEHrJ2nRZ-G2V5VBBs3j-LzNPVAsFvjJa3OybLlWsIxjvd5NG-fQPwC_wE0fdqO4zuxiXy9Q8EcUaV_isYpoQOeZj2n_dU5Mj-ZxFNTtNE9ezKptrrab2t8eRLDBezK6MHPYLAJTcQdDoCi8tBjOQR37xIrNchAY4ubGvHP3tADaNIAPpuZFZayLL8Y8Y3lZjLotq8Om6sgjFuTalLL1Ia9_YwLY-JRN7ES_-x2g?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Stock Rte/Polding Street Down Spot", "lat": -31.7696377, "lng": 150.8439031, "notes": "Only works on the down.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgBCxs33K5lJt2tJXjWCb6UtsrwT-GOSJ94Y5S4oXyTUsDo8m3chk-D3g_0iL0ZRvpWuo3raLMV6SWct_dPRrOo1s935HrMJxjg_aOEVWHy9esuv9s9nqElQb3_u0IZxe-NTWnDht5ZcZmMRV0sS2MFZpnRUeeovcgqIBfyBm9osjR4xe4p-pnAPARtF95s04KdfBYtVpbEyC_CNEwCTYDCGTOoJbRM8nz1h-pvvmpXKDzL-_B82h7X78M?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Stock Rte/Polding Street Up Spot", "lat": -31.7703537, "lng": 150.8469076, "notes": "Only works on the Up", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiwGvnpLUmB6VTffLsYJbOpn8M-phz0HJuvbYrfQvfclm2yz46ae7bmYUSt3ukxU3Ok91HX33zvdcKZPFQ8U3J736bAucIxdYvpJXhC6atEX9cZpZ2jXKHChhLTN-t7qn8LcHk4W_D4MVtOUczkHy5Ao1V6KpNOCkl-TLOScSHcy86nsece9VkTR8Y_vmk6QFdL7JUi-e5NYmHA7lHFptWAR9BKr8z7AugBv_fQ8f5CZMaAbIwC2qNb6lE?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Polding St Level Crossing", "lat": -31.7677652, "lng": 150.8352816, "notes": "", "user": false, "corr": "light"});
+SPOTS.push({"name": "Haydon Street Spot 1", "lat": -31.7656376, "lng": 150.8315985, "notes": "Only works on down", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgk7m9An9AS9FwwpPR5uxuEhOn8Y4Xd1735bm6BoEYDdPXUE6IIHo63AvYW--zRuwhIfyu64j5xLmG4n8rB9bmcNnQpDZwR5NVUg8Hpa4PIbq8nB_yJ9hCB4rA-Cp0JJ55YMb-3-Mem7qYsfPjdmn-gzMUY_oswKWQ9CF9NILqabVVzHSiKiCA5RffYgufXN1I8wGrbclLxbeCmi44K3v4BhU9ZZLEpYmTAWEMFfhQMBEMK1zUsZEhfy3M?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Pages River Road Spot 3", "lat": -31.7635521, "lng": 150.8247092, "notes": "Only works in down direction. Shot does not capture whole consist in most circumstances but integrates unique floral elements.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhXQVvA4MWZWePUMh91KM1eicva-Mr_LgH5ECxjeFsMSXJ3kddHZ4lXaeYsgmUCQIPGoA_xOEHFRf5FbvGUDOAEy0zo7gzKT-v0ilWmbsuF5zoe7K6eKd9X_peCROdNzmloxxYM0fidSYRu_fTJL2--B9M8rHyAoOS6wDbWd96QMtGOCgzvvWooTtQWGGbPM8LyB40iKmsj7nLk2Q7NU5L-GkXYPRsSYYqZh5QWFRs7IwGFZDijuHG-AJY?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "New England Highway Truck Stop", "lat": -31.7412025, "lng": 150.7969549, "notes": "Unknown if this spot is still safe/legal to access nowadays. Only works in down direction.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZj3V22hG4O7z4v47s83onTCoTNc6Yn90N2jhppc4ew5YUaBAT6_9zt7Gt3plsu4vY7cOHaAy4faSi5ZgOy8sXbn5NYYyrzjatRbt0xOcIZZKtxNqxA8zpJL5msuhq5-C8sImbLSIKLwuwVAzLzbOpccAQ4Cdp-q7fbPjrr8CZ0sxwcdHBc7XcypACWTlA_Syrz4yB9hCkas_QeFFjsOd7JwyKtHNeuV4c4OZknX6UUSR9DwisWuVMYdpZg?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "High St Bridge", "lat": -31.7347692, "lng": 150.7819224, "notes": "Bidirectional. Photos by Deano_305 and Billy Byrnes. 1 is Up and 2 is Down.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhun5dw8Hs9GRBUn2rbFtWnePRhdsvEqyw9iGD1rr4HZwu9sx-Cvi7jP84cTFdOy1jqxAPDc4NrUvKfYP2ThMok4qSaAujG9ax3x01PnRVg2gX2LTMjJ1ULqvrEki79IPHOiLP4RsfBmAIny9kIYejuGaumFJT9yzkMUOI969cnKTgNiMi6VXWmmdGRwDsgZPfEdSJjrv0zJLUp3KQHCIE8JntPgVN2yFWJKMXAVdoOvi-2ZV7hf-sh0g0?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhH-xDvt2bzRI3Uhl75VSM23WIRauZbzTXIaqijg0zDd8e_G5OlVvgFQpWd1uPDLUN0uN_Uad8SzKw4C2wNL_4DLSxORTyTBQqQS0INgYZvPnim-eoYrIw69PpzMU4lkcktySrN8IY2mtbB3PZh1-bC2YhVtF-7_gIar55Zuly2LYKSDmYoQY9o1p1bRqr5NiBfaZ5oMvcfRqNEvLkWGhbx6NaWhX-AfKMdHLQbM_Zx71OLjfm_jZXrtZI?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Common Road Level Crossing", "lat": -32.0244675, "lng": 150.8676111, "notes": "Photos by James Hansen and Jim Dean. 1 is down and 2 is up. Bidirectional.", "user": false, "corr": "hunter"});
+SPOTS.push({"name": "White Street Level Crossing 2", "lat": -31.7931164471108, "lng": 150.903644984961, "notes": "Arguably better than the direct level crossing shot in the up direction. Requires parking on either side of the road. Photo by Peter Cousins.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgaT5TUAtmps5mH9aOJ8SYjCBl__S_3C27OV2rwAfXLbpZK-DpeYNT3Evg8uef9GV88sz9z-y8_CLnNh5LL4dMdMSWoyYV4vuKuVUgWJRCiy83OdP1_ItlwPOY7prNJA7sTMPPm8Lmg9zbW5Pum7tdSBzOAe1xBFD61xA1Fqv_hCJ1N56wKAqCvy5p8Tp6-VmxvLc-FnoZhw30JkLXFaCyfNgJew0fKdg0OyMCc7HiZmROZt5TLhXLqKSc?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "New England Highway - Aberdeen", "lat": -32.1360224, "lng": 150.8773475, "notes": "Only works in down direction. Photo by petercousins47.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjmxGMR6hOixjr-qRfe45jSb5oi7QQduAmD5HVMOp43Z2oJnj-oNQQImnDBQq_NblYOm_RDUKGjynY1Hp5R6uBOzBXzwhul6kHFUeNpm98VTUtHUBgZqEhi0pcLFcbF4P2U05cgUwIJBZ14cbPIND-uiC-22oqbFqCqtDzfsJwrSiLrLGjkc1Qju5b_c8cyFKPIMERG-x4CbiiDCuAbqBqC4kHIx_fNs6suFTw-S3KI-SFxtMFU4a-tdqg?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Glenalvon Road Curve", "lat": -31.7512883082474, "lng": 150.800772499601, "notes": "Only works in the down direction. Photo by Henry Owen.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgLgLLX3Z6NWz_ZxmlceBZgPeESfsMb-vHF90m8xSnKFjEptJ1YSto-FrADdOzBlTqf0NW_-IKdiTJNX5j5f3i87V1ajIIRXEnmzR-pW3YuO2Dm6iL2QgPHklq3vqP-SupF-QdlZQVmscPPMMQF41r8yP_sw_MS_eY9KQHUF2Nutg1dDIg0d_BsV7cB6K_R_L24smbtYcLG4ZXeHvIv0aqyghPXW6ypI5F84tHk_amNF6ygXZ1Ke3g9wVg?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Werris Creek Road 1", "lat": -31.4188333, "lng": 150.6530386, "notes": "Bidirectional in certain circumstances. Photo is by Brains Railways and shows down shot.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiKm49a2_aNkQ01KMbhosgjO2J0s0ft6cEHIEcf4NRST38jvdTkUW1K5VRqEH8a2MddEQobKs7FjAI8aF4-uXjLdW8BCRXUXVT9FQDMsmSWtRBYTci324_r60H8wpPa-4dfpi3z5nrn9A4xwOBf2jVx0zCD-Rp_882QKMwKU9J87o34lf9T1iCK-b5gqPR7kA5wJrcI9fuJImvXFqLc7A_z1k9CCxJq1szlaOs6su8IbT1KUJJKFzug0j4?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Lowes Creek Road", "lat": -31.4288982, "lng": 150.6561935, "notes": "Only works in up direction. Photo by Jim Dean.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjugjk8HCfa7SsITKaBLF9h02hVkagDoVvS2RaRjva_w4wa5xsq-gtzyui_OcB_OZqY1M2TUu5038L6qkPzcuz6fR4gFirY016aVnUhp0orekMrutGhjl-L-Ql-MhHDYHn4jOtsd70XX-HvXXnEdRn0aA3X8ERJZbdEfpXz66xBQRuMAPjUreCYg-ZsPMUB_A0MKrSWhxUrwXMwlX-o0TqSC1NFhv36V5IxTdw4f_SsE-z83akBbXtrp1c?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Callaghans Lane", "lat": -31.5437503, "lng": 150.693614, "notes": "1st photo is down and by Brians Railways and second photo is up. Bidirectional.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZi8TE50JyBZcJ7FM8orNnTgR0afeYq47WWbluz-C9WH5tgw-BJjBrxWJe0nx9h3998aHQ88FrncuwZDa2xr9z4Ofl-X-RfuajVLCTa97NBObLZte7VhTS8Y_rSl_kZMYp1o5w_qvaLJuiI7X-xvmr-q6lNTDhLBvftsvdfYCZ3-xAAqyN8lCDtrHDaRjTiHKAixV5aegKJ_R-SoGYg0YSIjFg2aGJKuxS1YMhd5_opk52BwmICUPD181Os?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjj2Tw37DU7yYGvtNMJQOKwU-J41QeY1903lh3_Ua5xDZauwgmfcDHNLtbqtt-lyKNpEEuypzAV6HjBHFA2nxkB1RsuxY2a8pFFQ3JtWgiilkfXX21WM7ZMiW5lr2eLeNPL2W4N72II4WwWuNOufs1H-llD6P_2mi4w5YG43VS-IBovkfwHiWfNrdHLxr9zJx9_LLJPJ-AE1AofVuvUmYpaob7XpXidJ4Tw1FpSMMOI6W4dYVz6XOOw5Nw?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Merriwa Road", "lat": -31.6524264, "lng": 150.7279489, "notes": "Only works on the up. Photo by petercousins47.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhLm-uWPxx2Jf2k4N6MpPx2r0tyb7ysn7MJtCv9rxb_W581tDkfqliJn3rmDUUFUj4IQj0gNUMXf8psz3LleLiGNghCDEPaUA4vyWvZ_pUXooCPno_pACn6JcTcbOUs4iuQFEpN4teRr-8JTmZHMnr89TT3jtRGa7AEfAv2jktplg0__f69INRxo7W3__Y2Lha9kduL2jnArt0xE6ZLOOz-vyxbxwL4uI9Il-HHNenEsA3OMxFRFWxa7hQ?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Kamilaroi Highway Bridge 1", "lat": -31.6060211052511, "lng": 150.709514711454, "notes": "Only works in down direction. Parking avaliable before girder starts when driving towards Werris Creek. Photo by Deano_305.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiE4GuGXAKfOB0UjUkMOcj3WiZMMtzuur9rzGl6eJghZW9f0EmSDZ6SVc0elxB6awdZ0TPyJp4JP0PaFWJQ_fBctgmkKcB0uwtogsXtpOl0jX3sEUwKJJtJuO6lTX2DcuFsuS4mZTDFq3_xgRK2jxDnJ2xa0JgxaBDWm17n0XE1tkmSXAsI9ZLKCuX7dtaWyBKOdgBKRZz_6OX1x5C2TV5nlBpiWuRxD6JdwcZVHxPUX7gZl3Z_PuPBiP0?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Kamilaroi Highway Spot 2", "lat": -31.6053038, "lng": 150.7090453, "notes": "Only works on the up. Parking is avaliable beyond the girders on the far side of the bridge when driving from the north. Photo by Henry Owen.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiPaWRZw2uVNeUEhtKnDd2PQk3kEJCMl3_8SmycPrBZmcqTRGEQcYgl1y8BAmXPZzn178h-ddLvT0WdwBqordE7Xg1ztBkCf9ft3uwEMXsiw3jxlfVNGLSdpON0pZJMgPjhgjPA7UniwjIEBzs7HwHSOMXsFXip8oiOKPZELe-uUJ7A7-VxWpcQPHpfsP9QhwFR_SyjuzlC0M9IGJa3SQ2gTBNRgrV4f-liAeGAkwtBQKiTbLSiuBOPrnk?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Braefield Spot 1", "lat": -31.5811516468978, "lng": 150.70146719475, "notes": "Only works on the down. Photo by Matthew Browne.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgi6tKHfvBNH9Q51tO6m48dO8E3fn-NbT6sJr-wBv6CtVeZwTHsrCeNlaWfSZWwd7WsZAA2Es3Ixeb4MkU7S6ZPkTvAmeAD6YI-BgpFllncIx8eG6E0qQAsUcA_mqjObAiS9V1IpaAcHFWwKzogEg5Wdspltb4C-NvaT6EDWRPIj3T0Cxp7JxBkC_C--lPJ4W0V6W4HMowzCkynlXBvBxFc2Phr2LmkZn4hjC1sLe71TCfGKP7Yh3Xkd_4?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Glenyalla Road LX Spot 1", "lat": -31.6946719, "lng": 150.7711105, "notes": "Photo by Dean_305. Photo works in both directions, but the down (1st photo) is a higher quality shot.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhZM_YzT43daKSfYezp5oF-A0v-tLYiR-DA9C5JBa4qGzjoQRn1MpZoYZJpr5pFUzVHfBAYFxYRyQEAQEwzEQAfND8eHtqnjWDayjLlMfi9X79zu6AXamKiTBhxjyVrmzbisoviElnyHk7OB_joWDDzAKk0WEUG9NMjXY-XhMIXSPDFptSDocVLL9Bn9yIqMq6AKkLqjE80hDemFxWcaF4iaD9OaKD7qv3FgtEXFLvoUeFCw701Jc62nQo?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZitXqMVNys7t4X3XztNNe1DBVW-NnhzZeIO6mqcLJ7fnPWugzdfoHmj1PcmgR_uWgXxVRdMx-rxvBj290LVUIEJcVBA8TQ2iop1PzUs828BXmZx4DJoO2A8hl7Dtw3mjlxsdTMJK-sMvE_osNh4ZyetT1SBnz0cQ5NhVHoxmskl4cjhN5mGrHFTufbXbZRycaYdKlGInF0GFKFFL0kTTIogyX1k1Wd7GEuq3yMc1LMHmM-gD-Ef0IZ59Fs?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Singleton Station Spot 1", "lat": -32.5721189, "lng": 151.1657178, "notes": "Only works in down direction. Photo by Brad White", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgEf38Lftgohk3iC04o2YzMiQ7ZI7rTiwHPfsP6Wb9qKRYG0yn2SJpM-xZRScM7USp5yu3nzQD5aLLfKiohzFWM5mw5IuGdYQ29qgZg4PDDwk2NM9-vTaBZVG1lAZH_dEYq662N-e7-Xt5ndSWI5WTAHZo8G07piRUv3WwN3eIgHvNMfrYox2AvotlcQR6FOr83-jCr_z_rjmW2a3zRoy8T6TnqiXzRg_h-KCUEQQ84Lkt0PhOgSvIcUwQ?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "W Parade Level Crossing", "lat": -31.9043184, "lng": 115.989344, "notes": "Bidirectional. Parking is available but either limited or on gravel. Photos by Nick Bond. (1 is up 2 is down)", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZg6y0SPOLoPsn1dGGIe5HcHRaLLZq1oaKMrReTD1e8w7tW2nXmmgyr87PYPlvAzycv1VSEiCuxWPZrYmpziSgAgz9XA6ePUhx1oiKVy9_38BveALQTRwt0bnSFfkfeYrdK4jGo_jeQQYkA3EOtn39dQb7aoWxN7RTQLLeOue69oB9kY5M_WwINCAsguYhAydG7QjmXovahUmVAgyOJO1Z56lfp4MUHaTe-8rhs6TqAqvhc93r8CMuKhx5w?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjESsIlpjg0hfejfzOsC1OK-QS9EnDp3A0n9dfORrp9KVkRJ5wUIjSMBC8mawBxFdwBoNWMP-IzIkVrbJ_U922900_JQwSIvSnEOufTNi7_dZkiQ794t6g5ymwUIEBq_iJ20-uNLBsn_ZG2AuHEhdFZc1BZ-SzT1v0_cWPcA2y60tGx4rxCwjX-2clxtan1zBqUv0WcNay8gern57lnGDT03n2Y4vF1D_B9pR4QEHngdcl4ERSEcEuCc3k?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Rason Parade Foot Crossing", "lat": -31.898887, "lng": 116.0284627, "notes": "Bidirectional. Photos by Andrew Cockroft. 1 is up and 2 is down", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZh36L-Sn8XbWbeF2pPXTvwhE2j2TFyrGfmUXExIjcTr3qqvQ524kgs8rF-XTShTN6Q7UFJE3ELqt-tC3MgqC9drjwiT3x7S07-he_PEWUNq3c1CU_ZhaYdSb1SF57OUZz4LqcRooqLMdnTkiXUKqz-kymrwq7RCQjEtUmdVJy87-KLHl8TTuBVMi4DhOAcZbEvR_2xgQiyrFYTb5BVCQ7SBoM6A07M-chbvdh5fPczKkNd5Mw-Dzxhg8PI?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgVgcxVcejfasmtGHuB5f3Fo9uSCb7xY5pj98ekarjAJ66YabkIcq2CXzHUBJ9HtHau747vhg3kbR2pIR_PzhwxSWJWZOXGDK3SowweoaRE3eQAI1Q44flMsAktu_YASGKk4JGHC8IJBg2HgpIqb7SdeBzhQiE02QGJFGLgt7LwOwTIv1QDX_p3nu6pA3wRZ6GqNnk2Zd9NU62KIBj_Z2sv_ve9f1n25QEBeB8kvCwcdkpieUcHjW90LCk?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Morrison Road Level Crossing", "lat": -31.8860042, "lng": 116.0361861, "notes": "Only works on down.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhOW8-BFAClQ-QAAU8AFESwP1Sv-jUQIEmdAx61LOySqqi5tS-ZL6XtZ_FyfQEKT2I6ltoMirt8KS7c6TkVZHIm8cgrrPdE_ali35GbCT07LUgKP90rj7rO5RicbWC-o1tTB1-iIyuNiS6Ho1a70M_d0bSnTva7Fk6Zu3fDHBFulvY6dChu_u1QwgJPYjxYSMM7dmgSzhTNonpP-t2xYd_DMdbjahbaHxSD2DM8HF6opD_uWt1RwGSOpSM?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Farrall Road", "lat": -31.8721958, "lng": 116.0332919, "notes": "Bidirectional. 1 is down and 2 is up.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgm6dSxOzBpJNWZlFsEpRYCWXqDRcrF8et2yD8WQP2dzvSxkRglXuEzNdg7X7XqAj70StD2yC5T5xnc6EnQKVbvbs9wBzrCfpqj9dA3r78v11M-T-I3PJChOesPg0Z2adbgS7p-f95rIvTt8YnwXYnZUJUqg4xQ40d8SNzX4Qcwm5senKIK-gU4dsccTGz3PL-faGeDT7V9bnrmOdON3PHJjkSJmYD1xEWCg2ATiUiAwcXKV8Es6oUvJrc?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZg_RAbZy9ZIGQxhv-WEVlfmVreCDo3RRkd_NBdiRmK2quo7xs2eKfboBJeTu8Hzv77ppG8hrEwo9LcKOeg_azWVDdT2MAREevzOAGSdHvOSkMV4TPWT-fdqW26BovjzKmBlCJ9TcLg3aZ9DW0gDiLor3dQhJtaA2PNQpgTRpS_U8RtgU55G_J9YlLgBwbR4QMJarvk16Nw-McuOnUHR6U_PFW0gBWep7xCosiDMAb9n71xRKdmzzMO3NnM?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Toodyay Road Level Crossing", "lat": -31.8672287, "lng": 116.0282836, "notes": "Bidirectional. 1 is up and 2 is down.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZj7ARTTcjJeJckCtEC4awC8b_WngqL3t4jcR2-8JGJf-HbjNQ8yaIGtx7QJPvccERle_7h1Mu4ulgyMDKTGUrDwlH8kO7Ff-0fLZr7kipn-cuCzMUCMBEbsgla0MxmQkTHijIpNwLiSBvPIR7qwJeiEjS0W1p7w8FiYUk7Idw5aZzqwSkBRp-7_bzWfyioDjyx7R7uSvanDFHebLn3g6H78gmZC20T38wsQcbOkRfc-khsuV5uObb3-EBA?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgg4pyvEgm8KGzf6z4LyHZfWxde0fIDvWIXPiUBk8cYQj-nyLkjrOBKVraUmNvtRL7MvIG0t9b5u5wjjVfpsl5j9qrR_DNfd4IuFo_ZaIQ8oSzkqM9a41MKlvJf6RwNu8BuE2I5qxNm93rCq3qD4TXd18znGUsV_q5nPT3OgpwysCONipEtNGpeboInz8_vZr94_ytS8SSO9YA6L-njQsFSkrcwdR0CczRopajliYNb4m2q5RJ9JavEYiA?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Oakover Road Level Crossing", "lat": -31.84522, "lng": 116.019566, "notes": "Photos by Deano_305 and Andrew Cockroft. Bidirectional. 1 is down and 2 is up.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgYjFwnesN9z0E-9259vERq3bXacrtFE6NdHlf2Qe9HWvzwoTgvA_FyNgZFqC9ONrWx7jP4soCUoQP3gglUFxW1Jn0vqZ9WI4TNjsW4k97w1atQNUwdffLngAZ5LQiNfL9nZehVnB1hF66XtWWZWyd04n4bo8KhUm3JZPxTtQvn9F9cCKvH6AyzChZI_YLpegZE3v-xqNTQX1EjS_V2hMRiD2WUjkA6O8-GBlug63S_At4QhjkzfNoOaaw?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhJqxFvmER6evI-ssKrAiSj5NHCxgmpiExJ5iKKsBsyg-ekwRneStwM9UVw4GTHNL5UUVjzgOve7k4ZF8FtQk0BUJIuuKBz_F1UqK12bB0sIvqc-97aUxpoAZol32xaEpNvkffyfIezqwQ5Ritx-pcKwm2v4EpnLrtzIeQz5YrKDZ3SzIVK9roYn0aakNoBrIOJWQyZVq4uYe_NbH1UY0eqWtamC-uWSilrpV0925clXPV1F7lCuKsFFCY?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Lennard Street Level Crossing", "lat": -31.8352493, "lng": 116.0206396, "notes": "Photos by Andrew Cockroft (up) and Nicholas Bond (down). Bidirectional.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiEQO3w6k6gZwJ6ZUa_Q6TVscRhPC8pZv_SqFj1vuBl34PdS3hmqLXBzHk_D4ebnd4PjKGzto-TYlPgp3IDGhSdi5MIsN0LutEdzAyktEDYmrsg3Zerf97gRc5ekSrL-OHi79S3O925isLepYJoZcdGJ2hRWn-ddTeiMrSNR3lenJOYAGOpiJUxhPvIYAuhupo4GI7f99WFicXRVY7HPrmQ8kqsYPiY3zg4prmFAKmUrvVRSLRhlWnuynY?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Railway Crescent Road Spots", "lat": -31.8225505, "lng": 116.0244983, "notes": "Most spots along this road are good, although most spots are prone to bad shadows. This shot lacks rail alignment trees and thus shadows shouldnt be an issue. 1 is down and 2 is up. Bidirectional.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhaUg-RcgTPVyjdv6PWMT_cjebWG0WDTV1zJlmRTLu6bThEnXAOvypLamg4mhxCLDxzokbIXnJqq6VhyHbpWdmURJVTecuDRYOoEW_JQncPjhihhz05J-jATqTUdofH3a6ln3brcsEjcdbfSr3sfB450_6e8YSrsjBxhR9vaMeTrxi2GYB7i3wBLu_pcQvzIVqu7X1ZaPauajhGmiZTAVLp9qT-UKV0DQCR_t4W7uDOwa1LYsRNWHfw0vw?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjn7qDeWub1GwbXj3CtVgDtHmLh_MxBF90bdBJzUuHvWDM6zXc1cmPAMklX9-Ms5QRu7NCH4eNWn5JGIvxLqK9hZUq86R9rUVHioDlzw-FiOVVEICST-8CzvXjp8E_Vylp6yX1KrtGnuBG2KholNoLvpAYtCZSCY_bFNGmWgE5ab83boD8Ab-7R69K27AyUxLXaQd0kmhl2o7hNf8J8S4d-JMJmv-pKKaaolFg9cP8COxHvzjeGSmCMd_8?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Railway Crescent Spot 2", "lat": -31.8135326, "lng": 116.0273113, "notes": "Bidirectional. Spot 1 is down and 2 is up. Photos by Andrew Cockroft.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhnn3bHv_Nf6pjXe1AU3m_b9NVoccXU2hEem9akTjGSJ3RJUnA05VY4MFsCmxK21zQ5poA60TpYlYptAjUuTf1pdJTm685srGBt_NV9cK2XCcUWEEgNos3x5RYAT_z_5SMT6SaKtycb4ISQzbbaeZKdwUexPn-HD2sCkOAdwFdL02FiWcvwOAR41pvF2ngFJgk_6BAnf8QFkKUorVHKqDGZG5jehk43eyTkOzVBHv_eyG8RUrX_d_KAd2o?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Haddrill Road Level Crossing", "lat": -31.7972482, "lng": 116.0311893, "notes": "Only works on the down. Photo by Nicholas Bond.", "user": false, "corr": "wa"});
+SPOTS.push({"name": "Cathedral Avenue Spot", "lat": -31.7920913, "lng": 116.0396269, "notes": "Only works on down. Photo by Deano_305.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjRaQ3A53ZFVMySTFMcHLLNzn0dvl3aI7-14cxwV8H-wTq3iAgmthiyAuFFroEHJvcLVwlJsBMxnEN0LXwAJckLJg_tPYGd43BVLElfnA4L6qHP9SyDw-PZlIKkhow3yyve92SKsk6sG4AZ9lmgsiMYrTI1glwxd4bnJOjbJHJvgsul6Pbjuysj4YBt8M7dH-jmtQawQCJGBeHO5AnH1g1H4YbfEmMC8NfjTjnbbPFlBDGLNhqExwUsLo8?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Camargue Drive Level Crossing", "lat": -31.7868994, "lng": 116.0489208, "notes": "Only works on the down. Photo by Andrew Cockroft.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiXRb5m7O6dNxV0aiL6aCZhUoAVmz7sXQ7pcqlflEuzW7cYXjUu1sDG3taFqFFcpCuA56ApT07HK03fIL1X0k0wMpSzR3tKN-COpKhmxhFigfTN_qCMsVDBZnXvyIGSwlcR_Ddj4mYI0_TzgMNShcDTXSzOps2ziIfU0gitgmGoCVvbqQBoizVHjFghD3860O14FODXK51yI6ZdrCJDtDOnd4lQbuZ1VxvKFlr-vkHfuCC41DzSZqqJ4GE?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "307 Cobbler Pool Rd", "lat": -31.573031, "lng": 116.3373656, "notes": "Bidirectional. Photo does not show projected shot instead shows where to pull over.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjBt5xkLh9jcv46IGLQZTqilrqWS57Xi1Sp62YGcCP0fgOCxlZp3_zZNh5Dk9OyLjJ2P7-dNP8vXgGQwZo-jQ_Nhtb_lOCNQ88UfS6ou7vap2FsWTTlRip1hxIVWey8OhadI0vBPa7AbmHD5hNUgNks0wDWtkPCQFtD5Tmn7162XuMVi4lkIhyyAEkjr4cLSdHhT9E58brAgwVqHM8M29O0Vm3kNQLdl4jUUYm93FpBx765Qlp-VQJT9-M?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Racecourse Road Level Crossing", "lat": -31.5656584228808, "lng": 116.475147448471, "notes": "Bidirectional. Photo 1 by Andrew Cockroft, shows up. Photo 2 shows down.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgDFpJ_cYky3H-3e5WOjJA35RlKdJf4m2663BaUi7h-JFkyn0EkgY8Sj5x7mRr8Yp3FxR1ezBOjqEMuCXuX5azhqo1tX9P8dUtUUpz9L0nGz9hMv68c8K6e90O60sKve_6F024ypYHIHaQSFcLvvsIbeL8cyJAuFjh6_XPw120APNGm27uavxQKE4rJkiA68bzPfdhqapg8gKEV1_VGhNuDowU0TP6MCv0J-2bmFyrwal8dJKBRtkdA5Rs?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZghd9bHx-IxCKw7lhoLJFP6UUsawT79LQWPcXiKy2PEEjPV_JqZ4NAU7UzO7fNEj_oMJxzIThJxoc0ZLSQGnuVHAPgBOnrKAKE05Y_cRox8R-pQdS1KfwFiAgW_ZkednqyfUykO01aHLpfgVxQk6zog_nPUcc-7Oc1WHyU4A1oabLngu0Iuem61Vo-RxOuWVxutQCJzW15NCWS1RmblieWL90jve3LLlY58Y8Rv4x1uwPOp3PRHMJHGkTY?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Northam-Toodyay Unpaved Spot 1", "lat": -31.5752796, "lng": 116.5122607, "notes": "Only works on down.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZisEX8R9O1Duyf0DVoAgHF59e_CYXoQAdCIg4zz7iA_jhkrJIs4NNu-jWY-rv4krc2MWGsiOSLGG4hQxGqcK0DOaVJCgiurn1Y-Hwt1jkMOH_zl3jHkR-f6Oqhj94gRkdinpbyOp78mnq0EmHfjyFSdzf3AmIWpCtlgTzkJn_7ZFQPpL9Uqq_d3Wu7EIWMAfqaakRfIkFlBXtIeeMWcuVC1u86mHDVWjtMBa2SLRn_SKAyTgsZQQrlM9Ho?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Northern-Toodyay Road Level Crossing", "lat": -31.6308684, "lng": 116.58335, "notes": "Only works on the down. Photo by Brians Atkins.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZg_Fvh4-ahCKWNJ2nv5JNSLd6s6E3RlZTjNlGOTTlA3ffiwidqzClMmq3NQijyXQ_kI_1e86FXL_avMnwlwrnTGW2VbmY71qii8MWDo4BD0NL-L_FhtthXCM4kvUMxghUu4epSu0ksp7QFrD8wzDgSIWesaK4E9Edj85i2KUmz3o7mk8q36Mto17wLKci7H67zB1isl8BTh9XIbYWcMhHHUWmqZD-jQe3BT8HcHeF4kfw4DvL4HIIkwfQs?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Northam-Toodyay Road", "lat": -31.6387182, "lng": 116.5964185, "notes": "Up photo by Deano_305. Bidirectional. Second photo does not show projected down shot.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiojcs07Ce7Wtz-cPJT7xosxDwIRcEJS5fdcqeE380PhLS7zEtUoWntM0ewamuMJ5D2ie_oFsk6fVe-h9Z9uZxBRY8hI7YoJBFJWo45wf-z-XQ7LU9Q3gqgEkaVdy8R2zlfqqQwUhr0nVtbPqImrbrRpOePA7fQXgsStwqfCzwRN2LMmRtAwevpF-b4Gj0vb_VvwM73fmoKxKXDKMHoVbwYgi4UM_spL1EmWOzxMv0NW9extOOaek2rO6Y?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgoQCy2BTw9haxnxzjUse_dtaQrYH8-vrVYsC47AmU6R1PVBGbVPCwn6vB5BQOGJYKZfG9napYkFoeZTEHSjkT6N0F0suLkDjaTAt5faxVKM1NMRcn_a8MurQfBRe9-SAkZXvkqyRfOqPper9BP3c7K36nCxx4UkNklGYLMt1uJAF82Jp5jkoaEeUdtMt-iJefvTTYHeTFa58CmQL1jPBwJVS8009YBrandUCafHCRMpvaZLldV1pCq64E?authuser=0&fife=s16383"], "corr": "wa"});
+SPOTS.push({"name": "Range Road Overpass", "lat": -32.6042436, "lng": 151.2001776, "notes": "Bidirectional. 1st photo is up and by wyatt.crothersps5. 2nd photo is down and by Brians Railways.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZg91w6Ec6rq5DKHO_bC9RZFMw_t9i_uJIskkMwFbV6rCqZY6fLar-axFFkrxSQand1_mT1zeyBmoC8Uj7xyzt57i44y6CTHmitrOxumXHzJjldHtNRG0L4C5hO1cUlu0wO656zmGaXWgOM_wEUB-BGPsmuLGh_FMCDDtYjQlOqKDX7ZPKxdeLzzqcxEPe005XkSh6Btid8o2W5J5xaKYC69TrVgzTBt9XB-yHVW7-6oMR4d4PLA8F9N7EU?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZi8BEeeeZwVnqXBKjawSg2osFXGsEV8x3v5ohguxH4axUCF6AkADfFd1z-lR0ohZ0GrWLVmoF2eqKfJKwwZ76YipXRFah1SDlfwj93NLg0O_gJd3Rg_s23sBi3F7lm_Bnka5p9cxQlqXfhgNx7VTHIhWrLCRMSy_lvl6913i2uNJaW6CzSsm89bcTTR3ItZr2oml9YcC9g23SVHNyJ9MerhB2z7w9CJwEYZcsiuUyy5qzh4qn3hSoeeaZM?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Hermitage Road Overpass", "lat": -32.6556968, "lng": 151.2738168, "notes": "Bidirectional. Up photo (1) by Brians Railways. Down photo (2) by Vernon Fernandez", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZg7fizqd_SZfLXvXCFlrxrTnqlWgQ2tO_cL3K_1W4BsfN7NGVneJhKezaz1VmWV4gEq-OUcbHP3LLVQoUo7IIuWUM2U2uSULAMmjmdKo-xieX4Dlz969w0zO2cdfS_CBisNtpI296Q4wJaBtynH8dW87p_60NkgjIEV-O-bt-nS7-P5L7wxyKD_Ny-yNQ0ddR5HH4gOTtPlDigN6dN0lnUGrEy4hkku5uY3EfhMN5xx3aB26aRMGdWcLoI?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgpRrcgfT_yldofNNY_5tzDbfldUGxVskQxkjdHzTwwdq6fQ5MVZLXxOCzBckD-KhYP47DAGMxyv7oPtdtHtSioz56zveYhiAB26UOe4WmK-cLvKkBKVpR6bgbxgEqwdoFMSuaYY728n3XO4xMiTizDrGBVInH8ZMbTZg3YJoKSVoxlIznAB6UQ4ohKe4F2JqmQ2KBYHtWVFCRIfkZxHkgiQhZDc8BQz_GYImyKWSKJquncxcU_j7n6o7k?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Old N Road Rail Bridge", "lat": -32.7209583, "lng": 151.4482014, "notes": "Bidirectional. Photos 1 (up) and 2 (down) are by Brians Railways. Footpath on station facing side only although room avaliable for standing on opposite side.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjCayORz0EWJkKkAaamfSS3w1gMNaFC36JEsHMDiZ5KKVPP_V-2HJ13Wxrf3UgDoA_Rb56GgIV2Ecwqs27heYJNa4zYmrwr4VWrwtBTIqalv-TpIrwnQv494W17ZEs7pOLn3jmH6JN2B3g7ptmlCGG7ye2JdgeooQX3NSc8r2aDnt5wzyDMk5vx8XnqL9kBPvY5pU8Br7B-xmVG1qTtgEdiVnADjq30V0FUsjhc6KMlhVsTJVxd7OQ20SQ?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgIPEVPBEC7T5Y8UrqOypjsFmUUNG-sRq4u08OYWqqRMpy-ffGE0IrFymfRuoN0Qoci3PIn7D66q3A6lEoAmjNuzNfQ3WscQA8_U4A19cBYIdKkhyEEsrzWHSwK-aOWDRs9uNz-HIG69eN80jXd9g2ytr_OWZkrRCpNljukcybDGBqHN2iVXzVtHaJ-E8aHRFwF0L13jsrWZR6VM_yJI0KUX2cLy16Aqlmz9kjtUscOxFZIkgCipWEQIMY?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Wentworth Street", "lat": -32.7298918, "lng": 151.5315843, "notes": "Bidirectional.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZirW_l5asYMKbNYt8bgB9Np0IdAYzxcfe5eY8CcnnrmBQIlCyB1xr27CWwXmbeMXHWlCsFTe2ZWxdkbTkEtSrk7oWudl413GSoWoYXHscFUNcdbLtmSZ_BG-b4M-wrukR-tyXZSU6F_qrOQOeiZe5QOh0q41VO4GLBo-MUwsgy-dUudQMFxRETJIABJlR4z0FJhJzalNz83PDKdCpYNQXmgjZAbsUZcTrQhRPDpbmI_N5ZOkBIgAPoQf_o?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhAKJWZlRp8PjHnjbek-TO34Xaen9lQLetI2WSu9eaGcFKVZylLoz-dR0laqFreOZ5B22oWrClQSQrjtp9Bs1xzeGKhoAucc4gqNHCciVqvlm8WOrZ4fYPCc89P9uS4oBU1lCItWdruleIUow-SQ9tnjrZ-DEktPAlcb-MNF5e8IYnpVzVRlSUQqLSBYyy62JIKvaQ04CdTIclcXIlI2rY6TW2eWgalP_OG8JprKkCH5Ek3lzk85_MxNKk?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Junction St Overpass", "lat": -32.7338512, "lng": 151.5394722, "notes": "Only works in up direction. Photo by me but it is very bad :(", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZh3LsUb2e57Uxv9yMv1VISeBTtc-S2rimkKOevlc30LQU_SL1jVueFGbZVI5imujhGk7F5zZ7cDYlpsk3LXZBkspJldUrOgdOTJzMfnPdQGo_EmFi8tJLnQAuRGV72AEQJ6FuEkeUibFLQtrO4e53zQnl9SNxVXrxWPJQ_wnfTPEAEN3nqaXkzW5nSWMkZXkxuwRIGnZeaSDVBZVjWRSDIkHShf2-Ng6Go6O3ptF02fqZttXayvRvVqw_Y?authuser=0&fife=s16383"], "corr": "hunter"});
+SPOTS.push({"name": "Olympic Highway Bridge", "lat": -34.6308582, "lng": 148.0432269, "notes": "SUN: 11:30 - 12:30 OCTOBER 10:30 - 11:30 APRIL. Only works on UP. Photo by Henry Owen.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhzMYmokreKJvLIRRGAXIMJo-NSxFKBdnhieV8yZsY4o6lOhMc3sXoUVztN6lK_jXCPx9zfVeJvEL6But-qg2y8O8c9qiFNIorp1QOJScwT6mBYWWbY9dN4JTMlip7FyKg34WnpC-qha0px3v3WyfPakKIPVn_ci2KWAGIBIXduOJSzgLTANiQ7Sw3-I0mf5fU294THB8QVjw8wj8fHSw3ObiqhRKNYwO7LS1-wwQESY6PBE2xBa6etmN8?authuser=0&fife=s16383"], "corr": "riv"});
+SPOTS.push({"name": "W Jindalee Road Overpass", "lat": -34.5725878, "lng": 148.0870907, "notes": "SUN: 14:30-16:00. Only works on up. Photo by Henry Owen.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhc9yROdJaVe3xmPZpqx0JL0inTgC9ftksIOF25lew1oQteK-6VJU3B3L9OychzlmzhlRwE0JI-pL6VyHXysRYcr4v83Y3khxmrxnJuiHJUmgI2vN8cX_C2K49LKNXr6jCJwYU4fqQE2V27RDcVUHBqbg71fOmA-BiV4TsNiBDRA2HbPvG0VmFezF2LY8eUNf-9sz2W2qpnDwdKV1OB4VhUYm5UzOjrxIFqJQ2mcp8etsavXTdCgUh9ZvA?authuser=0&fife=s16383"], "corr": "riv"});
+SPOTS.push({"name": "Morrisons Hill Rd Overpass", "lat": -34.5354224, "lng": 148.0961693, "notes": "SUN: 6:30-8:00 DEC and JAN. Unusable in other months. Only works on the down. Photo by Deano_305.", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjuBJZppjcjblhzVLeCe-TczlO8sCQMCqERkd6cvSJmnEOxshOJS3WEShqozX6-31ErxexsPY6wAVd2fkZtCBVb3DhxnWUwUr0gT0sQZf_QZoxkCDrIZL9xxBsN6doVriYX1t-5IAhaDAIFXccooJNFnueTusplWC5XPJm-E4xB3YuEOGWtI2M-qkXAAbAVUBufYsmqxDWvvPwtD-tQ8Gg7HK03jVPqmF7eEQgbKZGsZ4b7R9vPSIQ9Dvw?authuser=0&fife=s16383"], "corr": "riv"});
+SPOTS.push({"name": "Pages River Bridge", "lat": -31.7785203, "lng": 150.7960167, "notes": "Drone shot, only works on up. Photo by Brendan Horton", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZhIMA4wsEcvrDOREX0eav0_lVhghiIvuqxYAFMaO4dPLc84SY76mgpLI--qr1zndE_uocjbdIq-99OphR4_MBrovCCyhmJtn7b50AcPw22LPCu-Cpgsv5FWTg6q5ErRspd77H8-xBEU8TODGPU2lqh5yn-b-GotbJaB9-wnG_lg6foFtsqheJDwbGB8cIB3s6P3Hhs0ATMNj_McfFt6q-mP21FxKIRXy_jlq8iqX7cYtw4L9t8Y75dnOEc?authuser=0&fife=s16383"], "corr": "light"});
+SPOTS.push({"name": "Meranburn Cemetery Road", "lat": -33.1923015, "lng": 148.6569078, "notes": "Works for trains TOWARDS Manildra. Eastbound: Summer: 0945-1230 Winter: Not suitable or only during soft twilight. Photo by henboman34562", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjNrx1-uL-Oxt0dR2JL8an2vDCDkVOg7xC2KV3dNCpROvwvG5SEYVAy_IyH9e39a-FDczvilWC4bYHlVXIIu51v0bJsBd328okHkuPxUAsE342CbBV5TBdTBH1PUsG_ZUYWwaq5rL__9F0VZrjGRbCa8d0qKJtnZ4RYuIahD0kCAijkNP8x9l2tp21yXfg-aJzGLpo_gtrcAGVlLdPt2_ZGeRj9E8Q4-fBYglLXqi556udhm7TXOb4ZnhE?authuser=0&fife=s16383"], "corr": "parkes"});
+SPOTS.push({"name": "Henry Parkes Way Bridge", "lat": -33.1890654, "lng": 148.4944261, "notes": "Works for EASTBOUND: Summer: Around 1300 WInter: 1030-1500. Photo by Nathan Murphy", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZiNLD4OYp1qiD5Afkp6D0p3XJOS-unczMFt5TRByDfGtaFeqTxCzjLFN-ughVk4oeD_Vdy3cwcKvDOlNX4gjLFdByX27MxmGYZmK9cXvXtocIVGaI1Gp8jI1pZysCHYQXfJM35BqSPFVX6ymUEL_M1PZdjL7hN7rMfQwkpgAZnZ3aPwuljGQouKtet4X-juEWmpfvajYcXBBgwRlHYD6N4aYZvE9SzVYbBoKe-BsB5ce3jUB3lG78aAUu8?authuser=0&fife=s16383"], "corr": "parkes"});
+SPOTS.push({"name": "Red Hill LX", "lat": -33.1805739, "lng": 148.5735537, "notes": "Works for WESTBOUND: Summer: Around 1300 Winter: 0930-1130. Photo by Nathan Murphy", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjr-bs_s0rSq3suJuPr1UaOAxo_fDJtySnCCwMA-osNKN2e-dF8cFmEZbBOIbW-ffC39QG8HCvRRteXlTjwwfQJiSZjBL5VNn1Fg27vFszxbNbI5s2o8fdq06NrVtv5Hcouk4QRHeJ56TLbCvc6rsIGXaRYwio1EH-98gG6ZQXFVTqj6TWQvz4qJ9zGjp60It74POniLFmfU9X4s_Pz7EtF3ZxxsY7va4y0Xa81T2b0zWkvTnN5tnI2PkE?authuser=0&fife=s16383"], "corr": "parkes"});
+SPOTS.push({"name": "Flagstone St Cookamidgera", "lat": -33.201048, "lng": 148.3005976, "notes": "Mugincoble is a better shot, this should be a last resort. Bidirectional but Westbound isnt very good. EASTBOUND SUN : Summer: 0830-1200 Winter: Not suitable. WESTBOUND: Summer: Around 1300 WInter: 1130-1400", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Mugincoble", "lat": -33.1877328, "lng": 148.2217505, "notes": "Only works for Eastbound. Summer: Sunrise - 1015", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Parkes Sub", "lat": -33.1696325, "lng": 148.2086409, "notes": "Westbound. Summer: Around 13 Winter: 1000-1300. Photo by Brians Railway, Bus and Shipping Collection", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjx3DlMg7XO4uR_q3caOMOYpGwYujXHTQc954knMqlWI1AOK7jZftz2uCvnJbm9o_gvPA-c_ioS5l0ytEaSa6lkvF0EFdf2wwEuILnfxg8Bv_6eypv_RCLPY6CtLP5__r_uiFqAjiGZRevV7ks6vTfJcU5Fic8TQWRStsurqJAcn78_6WOrIkcFRYXKPxNOo7kT6SpKKfYi43Yx-Ppnl_mm8rogCyRoWdUDujp0FIhAVEdCh4qr-Y1rbFQ?authuser=0&fife=s16383"], "corr": "parkes"});
+SPOTS.push({"name": "Akuna Road LX", "lat": -33.1539927, "lng": 148.1969864, "notes": "Westbound: Summer: 1500-1700 Winter: Not suitable. Photo by Brain Atkins", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjwk3PTJdFY16OK543g7WRTIY40BnoGoOFrDzGbYixJRrJdMFTYzHqlab3-lmADhs2qluxx2sK8aTh-5DpUFsEu1FOpBZopZdUZZrgy958yJAb_8u6IIpBEQCksUdrHiXS0rmxPSQrmdUye-cbFXsQM7O6ZEpo-rxVV_3YnqMumgzfGpZoVs4ij1Mr5NP4D7J_igpCoQwFWXDVkcA-hcqEssLGkDcHYFdjrodDSF1Ya-soN0RMJYpZiYAU?authuser=0&fife=s16383"], "corr": "parkes"});
+SPOTS.push({"name": "Nash St LX", "lat": -33.1490733, "lng": 148.1916065, "notes": "Bidirectional and both sides work. Westbound: Summer: 1300-1700 Winter 0900-1200. Eastbound: Summer: 0800-1100 Winter: 1100-1400", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Point 72", "lat": -33.1330428, "lng": 148.1326053, "notes": "", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Brolgan Road/Goobang Junction", "lat": -33.1331127, "lng": 148.132796, "notes": "Bidirectional. Westbound: Summer: Not suitable Winter: Not suitable. Eastbound (DRONE): Summer: 1400-1700 Winter: Not suitable. Photo by Brendan Horton (Drone) and Brian Atkins", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZjHam6wpAKayC4pHUSIZSYcEij0C5mw37VfGD4PTWFVHmcDy_HhQoxAQL91bYjkRV2XLvQqmXQtYacXUF2gZNcZQ_6L4bGbLj5Uq4gLydmnwYFkTgdkk3t1tXn-VEI4gM8A-iLyIw-a0yInSwSrBFcZXgcc9008AJe47p7Uce2i_tVW6x2PbGOcFHBTKLGe5MSi5peDy50uIFH0RijsXRXwaOPzV0KYU5CUlHVlgNW0iTsWfAkcaS9M2Ac?authuser=0&fife=s16383", "https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZi34ohI4J-eRFLf30E2uetKFG1lgsR68IuskYmXW2KNmtTXo_HcAVctlyre38PsdSc5Wr211AqNJKgk08MDGQitAodtN8dh9juiXKg92wbwbhN4E3mGFuRf-UvJd2Pag37UToNOeosp0UaOq0xWF6aQtEYH0sU7bppQRYc87AdQyx2MUvdm1g7H2w-Dlg4jBMHwyWBhnR_pro5F_Wa1_HS33dQE-w216nn4vjy_fmBRjPD5bNXEH2JnVFc?authuser=0&fife=s16383"], "corr": "parkes"});
+SPOTS.push({"name": "Condobolin Rd/HP Way LX", "lat": -33.1110677, "lng": 148.1199239, "notes": "Eastbound. Summer: Dawn and Dusk Winter: Not suitable.", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Back Trundle Road Level Crossing", "lat": -33.0936864, "lng": 148.1140342, "notes": "Dubbo-bound. Summer: around 1215 Winter: 0800-1030", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Bogan Road", "lat": -32.9991593, "lng": 148.1284537, "notes": "Bidirectional. Dubbo-bound: Summer: 1100-1230 Winter: 0700-0930 Parkes-bound: Summer: Not suitable Winter: Not suitable", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Mickibri Road LX", "lat": -32.8580491, "lng": 148.1979177, "notes": "Bidirectional. Dubbo-bound: Summer: 1300-1415, 1000-1200 Winter: Dawn-0800, 1130-1430. Parkes-bound: Not suitable.", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Trewilga Rd LX", "lat": -32.7915697, "lng": 148.2151048, "notes": "Bidirectional. Dubbo-bound: Summer: Around 12 Winter: Dawn-1100. Parkes-bound: Summer: 1915-Dusk Winter: Not suitable.", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Attwells Lane/Whitton Park Rd LX", "lat": -32.7384931, "lng": 148.1861197, "notes": "Dubbo-bound. Summer: Around 1230 and 1400. Winter: 1000-1200.", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Coradgery Rd LX", "lat": -32.726448, "lng": 148.1815355, "notes": "Parkes-bound. Summer: Dawn-1000 Winter: Not suitable", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Bulgandramine Rd LX", "lat": -32.7092556, "lng": 148.1758727, "notes": "Great spot. Bidirectional. Parkes-bound: Summer: 1830-Dusk Winter: Not suitable Dubbo-bound: Summer: 1100-1300 Winter: Dawn-1000", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Tullamore Rd LX", "lat": -32.7225107, "lng": 148.1797719, "notes": "Parkes-bound. Summer: Dawn-1000 Winter: Not suitable", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Tommingley Road LX", "lat": -32.5754993, "lng": 148.1542862, "notes": "Bidirectional. Dubbo-bound: Summer: 1400-1530 Winter: 1530-Dusk 1000-1230 Parkes-bound: Summer: Dawn-1000 Winter: Not suitable", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Peak Hill Railway Rd ENTIRETY", "lat": -32.5428511, "lng": 148.1380965, "notes": "Bidirectional. Dubbo-bound: Summer: 1330-1530 Winter: 1530-Dusk 1000-1230 Parkes-bound: Summer: Dawn-1000 Winter: Not suitable", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Narwonah Siding Rd", "lat": -32.308491, "lng": 148.1902717, "notes": "Bidirectional. Dubbo-bound: Summer: 1330-1530 Winter: 1530-Dusk 1000-1230 Parkes-bound: Summer: Dawn-1000 Winter: Not suitable", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "The McGrane Way LX", "lat": -32.257504, "lng": 148.2154766, "notes": "Dubbo-bound. Summer: 1330-1430 Winter: 1300-1600. Drone would yield good result. Photo by Henry Owen", "user": false, "photos": ["https://mymaps.usercontent.google.com/hostedimage/m/*/3ABkJAZgyaj3tet_3WzA1zVHXNuyvtEjKhmDwQXgQTwW3f-CQW8L2Rl0yUT71Czv0fRuypPFvlcWZXUTmxfKrQ7hkusbS_cQpkXRaNybocYecI92nGl641RVrYuEkm7Lt9qKB5z1UQ82Ut10bGCA1SM1L8H9MGmk2SBdsAH8SsH0q0wM01BWVk034hlvUA0Bh7w74trfrisRow5rVPkyfiv-ts0H2pAhl81ayzLAwWdg7fKgrqchgBIG3piqlHpw?authuser=0&fife=s16383"], "corr": "parkes"});
+SPOTS.push({"name": "Purvis Lane LX", "lat": -32.2210184, "lng": 148.6188826, "notes": "Bidirectional. Dubbo-bound: Summer: dawn to 0800 Winter: Not suitable Coonamble-bound: Summer: around 12 Winter: dawn to 1100", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Troy Bridge Road S-Bend Drone", "lat": -32.2080522, "lng": 148.6190864, "notes": "Gilgandra-bound: Summer: Dawn to 10. DRONE", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Marrington Road LX", "lat": -32.1789918, "lng": 148.63057, "notes": "Gilgandra-bound: Summer: 1330-1500 Winter: 1300-1600", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Mendooran Rd LX", "lat": -32.1559914, "lng": 148.6350089, "notes": "Bidirectional: Gilgandra-bound: Summer: 1200-1430 Winter 0830-1530 Dubbo-bound: Summer: Dawn and dusk Winter: Not suitable", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Dubbo St LX", "lat": -32.0669257, "lng": 148.666355, "notes": "BIdirectional: Gilgandra-bound: Summer: 1145-1445 Winter: 0800-1045 1330-1630 Dubbo-bound: Summer: Dawn and dusk Winter: Not suitable", "user": false, "corr": "parkes"});
+SPOTS.push({"name": "Broglan Rd LX", "lat": -33.1432188, "lng": 148.0477828, "notes": "Bidirectional: Westbound: Summer: 1830-Dusk Winter: 1600-Dusk Eastbound: Summer: 1400-1500 Winter: Dawn-1000", "user": false, "corr": "parkes"});
+
+/* ---- storage ---- */
+var KEY='chaseSpots.v1';
+function save(){try{localStorage.setItem(KEY,JSON.stringify(SPOTS.filter(function(s){return s.user;})));}catch(e){alert('This browser would not save the spot. Use Export to keep a copy.');}}
+function load(){try{var t=localStorage.getItem(KEY);if(t)JSON.parse(t).forEach(function(s){s.user=true;SPOTS.push(s);});}catch(e){}}
+
+/* ---- sun ---- */
+function firstSunday(y,m){return 1+(7-new Date(Date.UTC(y,m,1)).getUTCDay())%7;}
+function tzFor(ds,lng){
+  if(lng<129)return 8;
+  var y=+ds.slice(0,4),m=+ds.slice(5,7),d=+ds.slice(8,10);
+  var dst=m<4||m>10||(m===4&&d<firstSunday(y,3))||(m===10&&d>=firstSunday(y,9));
+  return dst?11:10;
+}
+function sunParams(ds){
+  var y=+ds.slice(0,4);
+  var n=Math.round((Date.UTC(y,+ds.slice(5,7)-1,+ds.slice(8,10))-Date.UTC(y,0,0))/86400000);
+  var g=2*Math.PI/365*(n-1+0.3);
+  return {eq:229.18*(0.000075+0.001868*Math.cos(g)-0.032077*Math.sin(g)-0.014615*Math.cos(2*g)-0.040849*Math.sin(2*g)),
+    dec:0.006918-0.399912*Math.cos(g)+0.070257*Math.sin(g)-0.006758*Math.cos(2*g)+0.000907*Math.sin(2*g)-0.002697*Math.cos(3*g)+0.00148*Math.sin(3*g)};
+}
+var R=Math.PI/180;
+function riseSet(ds,lat,lng){
+  var p=sunParams(ds),la=lat*R;
+  var H=Math.acos(Math.cos(90.833*R)/(Math.cos(la)*Math.cos(p.dec))-Math.tan(la)*Math.tan(p.dec))/R;
+  var noon=720-4*lng-p.eq+tzFor(ds,lng)*60;
+  return {rise:noon-4*H,set:noon+4*H};
+}
+function sunPos(ds,mins,lat,lng){
+  var p=sunParams(ds),la=lat*R;
+  var tst=mins+p.eq+4*lng-60*tzFor(ds,lng);
+  var h=(tst/4-180)*R;
+  var alt=Math.asin(Math.sin(la)*Math.sin(p.dec)+Math.cos(la)*Math.cos(p.dec)*Math.cos(h))/R;
+  var az=Math.atan2(Math.sin(h),Math.cos(h)*Math.sin(la)-Math.tan(p.dec)*Math.cos(la))/R+180;
+  return {alt:alt,az:(az+360)%360};
+}
+function mins(t){var p=t.split(':');return +p[0]*60+ +p[1];}
+function hhmm(m){m=((Math.round(m)%1440)+1440)%1440;return ('0'+Math.floor(m/60)).slice(-2)+':'+('0'+m%60).slice(-2);}
+var COMPASS=new Array('N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW');
+function compass(a){return COMPASS[Math.round(a/22.5)%16];}
+
+/* ---- map ---- */
+var map=L.map('map').setView(new Array(-33.2,148.6),7);
+var street=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri'}).addTo(map);
+var sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery &copy; Esri'});
+L.control.layers({Street:street,Satellite:sat}).addTo(map);
+var layer=L.layerGroup().addTo(map), lines=L.layerGroup().addTo(map);
+
+/* one line per direction and season */
+function fmt(n){return '<span style="white-space:pre-line">'+esc(String(n||'').replace(/\s+(?=(?:[\w\/]+-bound[:.]|Summer:|Winter:|Ground level|Photo by))/gi,'\n'))+'</span>';}
+function navUrl(s){return 'https://www.google.com/maps/dir/?api=1&destination='+s.lat+','+s.lng+'&travelmode=driving';}
+/* Looks in the photos folder first (same names save_photos.py uses), then the web link. */
+function photos(s){
+  var base=s.name.replace(/[^\p{L}\p{N}_ ._-]/gu,' ').trim();
+  return (s.photos||new Array()).filter(function(u){return /^(https:\/\/|photos\/)/.test(u);}).map(function(u,i){
+    var stem='photos/'+base+' '+(i+1);
+    var tries=new Array(stem+'.png',stem+'.jpg',stem+'.webp',stem+'.gif',u);
+    var first=tries.shift();
+    return '<a class="photo" target="_blank" rel="noopener noreferrer" href="'+esc(first)+'"><img referrerpolicy="no-referrer" src="'+esc(first)+'" data-next="'+esc(tries.join('|'))+'" alt="Photo '+(i+1)+': open in new tab"></a>';
+  }).join('');
+}
+document.addEventListener('error',function(e){
+  var img=e.target, next=img.getAttribute&&img.getAttribute('data-next');
+  if(!next)return;
+  var list=next.split('|'), src=list.shift();
+  img.setAttribute('data-next',list.join('|'));
+  img.src=src; img.parentNode.href=src;
+},true);
+function popup(s){
+  var h='<b>'+esc(s.name)+'</b>'+(s.approx?' (approx)':'')+'<br>'+fmt(s.notes)+'<br><a target="_blank" rel="noopener" href="'+navUrl(s)+'">Navigate in Google Maps</a>'+photos(s);
+  if(s.user)h+='<br><button type="button" data-del="'+SPOTS.indexOf(s)+'">Delete spot</button>';
+  return h;
+}
+
+/* ---- filtering ---- */
+function inCorr(c,k){return !c||c===k||(c==='trip2'&&(k==='nw'||k==='light'));}
+function segments(a,b){return a<=b?new Array(new Array(a,b),new Array(b,b)):new Array(new Array(a,1440),new Array(0,b));}
+function overlap(a,b,c,d){return segments(a,b).some(function(x){return segments(c,d).some(function(y){return x[0]<=y[1]&&y[0]<=x[1];});});}
+/* Sun reference points for the schedule areas (not photo spots) */
+var REF={parkes:new Array('Parkes',-33.14,148.18),kelso:new Array('Bathurst',-33.42,149.58),nw:new Array('Gunnedah',-30.98,150.25),light:new Array('Murrurundi',-31.76,150.84),hunter:new Array('Muswellbrook',-32.26,150.89),riv:new Array('Cootamundra',-34.64,148.03),wa:new Array('Perth',-31.95,115.86)};
+function tripSpot(){var c=$('corridor').value;if(c==='trip2')c='nw';var r=REF[c]||REF[$('date').value.slice(5,7)==='01'?'parkes':'nw'];return {name:r[0],lat:r[1],lng:r[2]};}
+
+function render(){
+  var ds=$('date').value; if(!ds)return;
+  if(typeof drawSun==='function'&&sunMarker)drawSun();
+  var c=$('corridor').value, tr=$('train').value;
+  var from=mins($('from').value||'00:00'), to=mins($('to').value||'23:59');
+  var day=new Date(ds+'T00:00:00Z').getUTCDay();
+  var ref=tripSpot(), rs=riseSet(ds,ref.lat,ref.lng), tz=tzFor(ds,ref.lng);
+  $('sun').innerHTML='<b>'+esc(ref.name)+'</b>: sunrise '+hhmm(rs.rise)+', sunset '+hhmm(rs.set)+' '+(tz===11?'AEDT':tz===10?'AEST':'AWST');
+
+  var list=SERVICES.filter(function(v){
+    if(!inCorr(c,v.corr))return false;
+    if(tr&&v.id!==tr)return false;
+    if($('byDay').checked&&v.days&&v.days.indexOf(day)<0)return false;
+    if(!overlap(mins(v.a),mins(v.b),from,to))return false;
+    if($('daylight').checked&&!overlap(mins(v.a),mins(v.b),Math.round(rs.rise),Math.round(rs.set)))return false;
+    return true;
+  });
+  list.sort(function(x,y){return mins(x.med||x.a)-mins(y.med||y.a);});
+  $('trains').innerHTML=list.map(function(v){
+    return '<div class="card"><b>'+esc(v.name)+'</b><br>'+v.a+(v.a!==v.b?' to '+v.b:'')+(v.med?' &middot; median '+v.med:'')+'<small>'+esc(v.info)+'</small></div>';
+  }).join('')||'<div class="card">No logged movements match these filters.</div>';
+
+  layer.clearLayers(); $('spots').innerHTML='';
+  var shown=SPOTS.filter(function(s){return inCorr(c,s.corr);});
+  shown.forEach(function(s){
+    var m=L.circleMarker(new Array(s.lat,s.lng),{radius:8,weight:2,color:'#fff',fillColor:s.user?'#d9480f':'#1c64d9',fillOpacity:1,bubblingMouseEvents:false}).addTo(layer);
+    m.bindPopup(function(){return popup(s);},{minWidth:240,maxHeight:360});
+    var el=document.createElement('div'); el.className='card spot';
+    el.innerHTML='<b>'+esc(s.name)+'</b>'+(s.approx?' (approx)':'')+'<small>'+fmt(s.notes)+'</small><a target="_blank" rel="noopener" href="'+navUrl(s)+'">Navigate</a>';
+    el.onclick=function(e){if(e.target.tagName==='A')return;map.setView(new Array(s.lat,s.lng),14);m.openPopup();};
+    $('spots').appendChild(el);
+  });
+  raiseMe(); drawNear();
+  if(c&&!shown.length)$('spots').innerHTML='<div class="card">No spots here yet. Click the map or import a .kml file.</div>';
+}
+/* ---- good-light times from the spot notes ---- */
+function sunClock(lat,lng,date,alt,pm){ /* minutes, standard time */
+  var k=Math.PI/180, std=lng<129?120:150, n=(date-Date.UTC(date.getUTCFullYear(),0,1))/864e5, g=2*Math.PI*n/365;
+  var dec=0.006918-0.399912*Math.cos(g)+0.070257*Math.sin(g)-0.006758*Math.cos(2*g)+0.000907*Math.sin(2*g);
+  var eq=229.18*(0.000075+0.001868*Math.cos(g)-0.032077*Math.sin(g)-0.014615*Math.cos(2*g)-0.040849*Math.sin(2*g));
+  var h=Math.acos((Math.sin(alt*k)-Math.sin(lat*k)*Math.sin(dec))/(Math.cos(lat*k)*Math.cos(dec)))/k;
+  return 720-4*lng-eq+(pm?4:-4)*h+std*4;
+}
+function spotClock(s,now){
+  var p={};new Intl.DateTimeFormat('en-AU',{timeZone:s.lng<129?'Australia/Perth':'Australia/Sydney',hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric'}).formatToParts(now).forEach(function(x){p[x.type]=+x.value;});
+  var date=Date.UTC(p.year,p.month-1,p.day), dst=s.lng<129?0:Math.round((Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute)-now.getTime())/60000)-600;
+  return {date:new Date(date),month:p.month,dst:dst,std:p.hour*60+p.minute-dst};
+}
+function parseWindows(t){
+  var out=new Array(), re=/dawn and dusk|around (\d{1,4})(?: and (\d{4}))?|(dawn|sunrise|\d{1,2}:\d\d|\d{1,4})\s*(?:-|to)\s*(dusk|sunset|\d{1,2}:\d\d|\d{1,4})/gi, m;
+  function v(x){x=x.toLowerCase();if(!/^\d/.test(x))return x;var d=x.replace(':','');return d.length<3?+d*60:Math.floor(+d/100)*60+(+d%100);}
+  while((m=re.exec(t))){
+    if(m[1]){new Array(m[1],m[2]).forEach(function(a){if(a)out.push(new Array(v(a)-30,v(a)+30));});}
+    else if(m[3])out.push(new Array(v(m[3]),v(m[4])));
+    else out.push(new Array('dawn','dawn+'),new Array('dusk-','dusk'));
+  }
+  return out;
+}
+/* today's windows, standard time: blend of the summer and winter times by the sun's position */
+function spotWindows(s,c){
+  var n=String(s.notes||'').replace(/\u00a0/g,' '), out=new Array();
+  var doy=(c.date-Date.UTC(c.date.getUTCFullYear(),0,1))/864e5+1;
+  var w=(1+Math.cos(2*Math.PI*(doy+10)/365))/2; /* 1 = December solstice, 0 = June */
+  function sun(x){
+    if(typeof x==='number')return x;
+    var up=/dawn|sunrise/.test(x), alt=/sunrise|sunset/.test(x)?-0.833:-6, t=sunClock(s.lat,s.lng,c.date,alt,!up);
+    return t+(x==='dawn+'?60:x==='dusk-'?-60:0);
+  }
+  function season(a,shift){return a.map(function(r){var q=r.map(function(x){return typeof x==='number'?x-shift:sun(x);});return {a:q[0],b:q[1]};});}
+  var fixed=n.match(/(\d{1,2}):(\d\d)-(\d{1,2}):(\d\d) DEC and JAN/i);
+  if(fixed&&(c.month===12||c.month===1))out.push({dir:'',a:+fixed[1]*60+ +fixed[2]-c.dst,b:+fixed[3]*60+ +fixed[4]-c.dst});
+  var parts=n.split(/([A-Za-z]+-bound|eastbound|westbound)/i);
+  for(var i=0;i<parts.length;i+=2){
+    var m=parts[i].match(/summer\s*:?([\s\S]*?)(?:winter\s*:?([\s\S]*))?$/i); if(!m)continue;
+    var dir=i?parts[i-1].toLowerCase().replace(/^./,function(x){return x.toUpperCase();}):'';
+    var su=season(parseWindows(m[1]),s.lng<129?0:60), wi=season(parseWindows(m[2]||''),0);
+    su.forEach(function(x){
+      var best=-1,gap=240;
+      wi.forEach(function(y,j){var d=Math.abs(x.a+x.b-y.a-y.b)/2;if(!y.used&&d<gap){gap=d;best=j;}});
+      if(best>=0){var y=wi[best];y.used=true;out.push({dir:dir,a:x.a*w+y.a*(1-w),b:x.b*w+y.b*(1-w)});}
+      else if(w>=0.5)out.push({dir:dir,a:x.a,b:x.b});
+    });
+    wi.forEach(function(y){if(!y.used&&w<0.5)out.push({dir:dir,a:y.a,b:y.b});});
+  }
+  return out.filter(function(x){return x.b>x.a;});
+}
+function lightNow(s,now){
+  var c=spotClock(s,now), ws=spotWindows(s,c);
+  function hm(t){t=Math.round((t+c.dst)/5)*5;return ('0'+Math.floor(t/60)).slice(-2)+':'+('0'+t%60).slice(-2);}
+  var on=ws.filter(function(x){return c.std>=x.a&&c.std<=x.b;});
+  if(on.length)return {good:true,text:'Good now: '+on.map(function(x){return (x.dir?x.dir+' ':'')+'until '+hm(x.b);}).join(', ')};
+  var near=null;
+  ws.forEach(function(x){
+    var soon=x.a>c.std, gap=soon?x.a-c.std:c.std-x.b;
+    if(gap<=30&&(!near||gap<near.gap))near={x:x,gap:gap,soon:soon};
+  });
+  if(near){var mn=Math.max(1,Math.round(near.gap)), x=near.x;return {good:false,close:true,text:(near.soon?'Starts in '+mn+' min: ':'Ended '+mn+' min ago: ')+(x.dir?x.dir+' ':'')+hm(x.a)+'-'+hm(x.b)};}
+  var next=ws.filter(function(x){return x.a>c.std;}).sort(function(a,b){return a.a-b.a;})[0];
+  if(next)return {good:false,text:'Next: '+(next.dir?next.dir+' ':'')+hm(next.a)+'-'+hm(next.b)};
+  if(ws.length)return {good:false,text:'Good today: '+ws.slice().sort(function(a,b){return a.a-b.a;}).map(function(x){return (x.dir?x.dir+' ':'')+hm(x.a)+'-'+hm(x.b);}).join(', ')};
+  var listed=String(s.notes||'').replace(/photos? by.*$/i,'').trim();
+  return {good:false,text:/summer|DEC and JAN/i.test(listed)?'Nothing suits this time of year. Listed: '+listed:'No times listed'};
+}
+/* ---- spots near you, by road ---- */
+var nearCount=5, nearShown=new Array(), nearHtml='', road=null, roadTimer=null, roadAsked=0;
+function nearOrigin(){
+  var me=typeof meDot!=='undefined'&&meDot&&$('nearSel').value==='me';
+  return {me:me,at:me?meDot.getLatLng():map.getCenter()};
+}
+function straight(from){return SPOTS.map(function(s){return {s:s,d:map.distance(from,L.latLng(s.lat,s.lng))};}).sort(function(a,b){return a.d-b.d;});}
+function drawNear(){
+  var o=nearOrigin(), list=straight(o.at), n=Math.min(Math.max(25,nearCount+10),90,list.length);
+  var fresh=road&&road.n>=n&&map.distance(o.at,road.from)<300&&road.total===SPOTS.length;
+  if(fresh){
+    list=road.list.slice().sort(function(a,b){return (a.road===null)-(b.road===null)||(a.road===null?a.d-b.d:a.road-b.road);});
+  }else{clearTimeout(roadTimer);roadTimer=setTimeout(askRoad,Math.max(800,roadAsked+3000-Date.now()));}
+  nearShown=list.slice(0,nearCount);
+  var from=o.me?'you':'the map centre';
+  $('nearFrom').textContent=(fresh?'Driving distance from '+from+'.':road&&road.failed?'Road distances unavailable, showing straight-line from '+from+'.':'Getting road distances from '+from+'...')+($('nearSel').value==='me'&&!o.me?' Your location is not on.':'');
+  $('nearMore').style.display=SPOTS.length>nearCount?'':'none';
+  var now=new Date();
+  var h=nearShown.map(function(x,i){
+    var by=fresh&&x.road!==null, m=by?x.road:x.d, l=lightNow(x.s,now);
+    var km=m<1000?Math.round(m/10)*10+' m':(m/1000).toFixed(m<10000?1:0)+' km';
+    return '<div class="card spot" role="button" tabindex="0" data-near="'+i+'"'+(l.good?' style="background:#c8f0c8;color:#10300f;border-color:#2e8b2e"':l.close?' style="background:#fff3a8;color:#3a3000;border-color:#c9a800"':'')+'><b>'+esc(x.s.name)+'</b><small>'+(by?km+' by road, '+Math.max(1,Math.round(x.time/60))+' min':km+' straight line')+'</small><small>'+esc(l.text)+'</small></div>';
+  }).join('');
+  if(h!==nearHtml){$('near').innerHTML=h;nearHtml=h;}
+}
+function askRoad(){
+  var o=nearOrigin(), list=straight(o.at).slice(0,Math.min(Math.max(25,nearCount+10),90)), n=list.length, total=SPOTS.length;
+  if(!n)return;
+  if(road&&road.failed&&Date.now()-roadAsked<30000)return;
+  roadAsked=Date.now();
+  var pts=new Array(o.at.lng+','+o.at.lat).concat(list.map(function(x){return x.s.lng+','+x.s.lat;}));
+  fetch('https://router.project-osrm.org/table/v1/driving/'+pts.join(';')+'?sources=0&annotations=distance,duration')
+    .then(function(r){if(!r.ok)throw 0;return r.json();})
+    .then(function(j){
+      list.forEach(function(x,i){x.road=j.distances[0][i+1];x.time=j.durations[0][i+1];});
+      road={from:o.at,n:n,total:total,list:list};drawNear();
+    }).catch(function(){road={failed:true,from:o.at,n:0,total:total,list:list};drawNear();});
+}
+function openNear(e){
+  var c=e.target.closest('[data-near]');if(!c)return;
+  var s=nearShown[+c.getAttribute('data-near')].s;
+  map.setView(new Array(s.lat,s.lng),14);
+  L.popup({minWidth:240,maxHeight:360}).setLatLng(new Array(s.lat,s.lng)).setContent(popup(s)).openOn(map);
+}
+function raiseMe(){if(typeof meDot!=='undefined'&&meDot)meDot.bringToFront();}
+function fit(){
+  var c=$('corridor').value, p=SPOTS.filter(function(s){return inCorr(c,s.corr);}).map(function(s){return new Array(s.lat,s.lng);});
+  if(p.length)map.fitBounds(p,{padding:new Array(30,30),maxZoom:13});
+  else{var r=tripSpot();map.setView(new Array(r.lat,r.lng),10);}
+}
+
+/* ---- controls ---- */
+function fillTrains(){
+  var c=$('corridor').value;
+  $('train').innerHTML='<option value="">All trains</option>'+SERVICES.filter(function(v){return inCorr(c,v.corr);}).map(function(v){return '<option value="'+v.id+'">'+esc(v.name)+'</option>';}).join('');
+}
+var opts=Object.keys(CORR).map(function(k){return '<option value="'+k+'">'+CORR[k]+'</option>';}).join('');
+$('corridor').innerHTML='<option value="">All corridors</option><option value="trip2">Gunnedah trip (NW + light engines)</option>'+opts;
+$('fCorr').innerHTML=opts;
+$('corridor').onchange=function(){fillTrains();render();fit();};
+new Array('date','train','from','to','daylight','byDay').forEach(function(id){$(id).onchange=function(){map.closePopup();render();};});
+
+/* ---- sun overlay ---- */
+var sunMarker=null, sunMins=1005;
+var panel=L.control({position:'bottomleft'});
+panel.onAdd=function(){
+  var d=L.DomUtil.create('div'); d.id='sunPanel';
+  d.innerHTML='<div id="sunBar"></div><input type="range" id="sunSlider" min="0" max="1435" step="5" aria-label="Time of day"><div id="sunText"></div><details id="sunMore"><summary>Light times for this day</summary><div id="sunList"></div></details><small>Drag the centre dot to move.</small>';
+  L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
+  return d;
+};
+/* Light phases: name, lowest sun height in degrees, colour */
+var PHASES=new Array();
+function phase(name,min,col){PHASES.push({name:name,min:min,col:col});}
+phase('High sun (harsh)',50,'#fffbe0');
+phase('Daylight',15,'#9fd3ff');
+phase('Low sun',6,'#ffe08a');
+phase('Golden hour',0,'#ffab2e');
+phase('Sunset / sunrise glow',-4,'#e8689a');
+phase('Blue hour',-6,'#4a6fd6');
+phase('Deep twilight',-12,'#2b3a78');
+phase('Nearly dark',-18,'#171f45');
+phase('Complete night',-91,'#05060f');
+function phaseAt(alt){return PHASES.find(function(p){return alt>=p.min;});}
+function dayPhases(ds,lat,lng){
+  var out=new Array();
+  for(var m=0;m<1440;m++){
+    var p=phaseAt(sunPos(ds,m,lat,lng).alt), last=out.length?out[out.length-1]:null;
+    if(last&&last.p===p)last.to=m+1; else out.push({p:p,from:m,to:m+1});
+  }
+  return out;
+}
+var SUNSVG='<svg width="220" height="220" viewBox="-110 -110 220 220">'
+  +'<circle r="90" fill="rgba(255,255,255,.3)" stroke="#333" stroke-width="1.5"/>'
+  +'<g stroke="#fff" stroke-width="3" paint-order="stroke" fill="#111" text-anchor="middle"><text y="-95">N</text><text x="100" y="5">E</text><text y="106">S</text><text x="-100" y="5">W</text></g>'
+  +'<g class="ray"><line class="shadow" y2="80" stroke="#333" stroke-width="5" stroke-dasharray="7 5"/>'
+  +'<line y2="-76" stroke="#f08c00" stroke-width="6"/><circle cy="-90" r="14" fill="#ffd43b" stroke="#e8590c" stroke-width="3"/></g>'
+  +'<circle class="handle" r="16" fill="#1c2430" stroke="#fff" stroke-width="3"/></svg>';
+function drawSun(){
+  if(!sunMarker||!$('date').value)return;
+  var p=sunMarker.getLatLng().wrap(), ds=$('date').value, pos=sunPos(ds,sunMins,p.lat,p.lng), rs=riseSet(ds,p.lat,p.lng), tz=tzFor(ds,p.lng);
+  var el=sunMarker.getElement(), up=pos.alt>0;
+  el.querySelector('.ray').setAttribute('transform','rotate('+pos.az+')');
+  el.querySelector('.ray').style.display=pos.alt>-6?'':'none';
+  el.querySelector('.shadow').style.display=up?'':'none';
+  var list=dayPhases(ds,p.lat,p.lng), now=phaseAt(pos.alt);
+  $('sunBar').style.background='linear-gradient(to right,'+list.map(function(x){return x.p.col+' '+(x.from/14.4)+'% '+(x.to/14.4)+'%';}).join(',')+')';
+  $('sunList').innerHTML=list.map(function(x){
+    var on=sunMins>=x.from&&sunMins<x.to;
+    return '<button type="button" class="phase'+(on?' now':'')+'" data-go="'+(Math.ceil(x.from/5)*5)+'"><i style="background:'+x.p.col+'"></i>'+hhmm(x.from)+' to '+hhmm(x.to===1440?1439:x.to)+' &middot; '+x.p.name+'</button>';
+  }).join('');
+  $('sunSlider').value=sunMins;
+  $('sunText').innerHTML='<b>'+now.name+'</b><br><b>'+hhmm(sunMins)+' '+(tz===11?'AEDT':tz===10?'AEST':'AWST')+'</b> &middot; '
+    +(pos.alt>-6?'sun in the '+compass(pos.az)+' ('+Math.round(pos.az)+'&deg;), '+Math.abs(Math.round(pos.alt))+'&deg; '+(up?'high':'below horizon'):'sun well below horizon')
+    +'<br>Sunrise '+hhmm(rs.rise)+' &middot; sunset '+hhmm(rs.set);
+}
+map.on('move',function(){if(sunMarker)sunMarker.setLatLng(map.getCenter());});
+map.on('moveend',function(){if(sunMarker)drawSun();});
+$('sunBtn').onclick=function(){
+  var on=!sunMarker;
+  if(on){
+    panel.addTo(map);
+    sunMarker=L.marker(map.getCenter(),{draggable:true,keyboard:false,zIndexOffset:1000,icon:L.divIcon({className:'sunicon',html:SUNSVG,iconSize:new Array(220,220),iconAnchor:new Array(110,110)})}).addTo(map);
+    sunMarker.on('drag',drawSun);
+    $('sunSlider').oninput=function(){sunMins=+this.value;drawSun();};
+    $('sunList').onclick=function(e){var b=e.target.closest('.phase');if(b){sunMins=+b.getAttribute('data-go');drawSun();}};
+    $('sunMore').open=map.getSize().y>500;
+    drawSun();
+  }else{map.removeLayer(sunMarker);panel.remove();sunMarker=null;}
+  this.setAttribute('aria-pressed',on);
+  this.innerHTML=on?'&#9728; Hide sun overlay':'&#9728; Sun overlay';
+};
+
+/* ---- my location ---- */
+var meDot=null, meRing=null, watchId=null;
+var meCtl=L.control({position:'topleft'});
+meCtl.onAdd=function(){
+  var b=L.DomUtil.create('button'); b.type='button'; b.id='meBtn'; b.textContent='\u25CE My location';
+  L.DomEvent.disableClickPropagation(b);
+  b.onclick=function(){
+    if(!navigator.geolocation){alert('This browser cannot give your location.');return;}
+    if(meDot){map.setView(meDot.getLatLng(),Math.max(map.getZoom(),13));return;}
+    if(watchId!==null)return;
+    b.textContent='Finding you...';
+    watchId=navigator.geolocation.watchPosition(function(pos){
+      var at=new Array(pos.coords.latitude,pos.coords.longitude);
+      if(!meDot){
+        meRing=L.circle(at,{radius:pos.coords.accuracy,color:'#e03131',weight:1,fillOpacity:0.1,interactive:false}).addTo(map);
+        meDot=L.circleMarker(at,{radius:7,color:'#fff',weight:3,fillColor:'#e03131',fillOpacity:1,interactive:false}).addTo(map);
+        map.setView(at,13);
+      }
+      meDot.setLatLng(at); meRing.setLatLng(at).setRadius(pos.coords.accuracy); meDot.bringToFront(); drawNear();
+      b.textContent='\u25CE Centre on me';
+    },function(err){
+      if(meDot)return; /* keep the last known dot through a signal drop */
+      navigator.geolocation.clearWatch(watchId); watchId=null; b.textContent='\u25CE My location';
+      alert('Could not get your location: '+err.message);
+    },{enableHighAccuracy:true,maximumAge:5000,timeout:30000});
+  };
+  return b;
+};
+meCtl.addTo(map);
+$('near').onclick=openNear;
+$('near').onkeydown=function(e){if(e.key==='Enter')openNear(e);};
+$('nearSel').onchange=function(){if(this.value==='me'&&!meDot)$('meBtn').click();drawNear();};
+setInterval(drawNear,60000);
+$('nearMore').onclick=function(){nearCount+=5;drawNear();};
+map.on('moveend',drawNear);
+
+/* ---- add / delete ---- */
+var pending=null;
+map.on('click',function(e){
+  if(picking){picked(e.latlng.wrap());return;}
+  pending=e.latlng.wrap(); $('form').reset();
+  var c=$('corridor').value;$('fCorr').value=c==='trip2'?'nw':c||'mine';
+  $('modal').style.display='flex'; $('fName').focus();
+});
+$('cancel').onclick=function(){$('modal').style.display='none';};
+$('form').onsubmit=function(e){
+  e.preventDefault();
+  SPOTS.push({name:$('fName').value,corr:$('fCorr').value,notes:$('fNotes').value,lat:+pending.lat.toFixed(5),lng:+pending.lng.toFixed(5),user:true});
+  save(); $('modal').style.display='none'; render();
+};
+document.addEventListener('click',function(e){
+  var i=e.target.getAttribute&&e.target.getAttribute('data-del');
+  if(i!==null&&i!==undefined&&confirm('Delete this spot?')){SPOTS.splice(+i,1);save();map.closePopup();render();}
+},true);
+
+/* ---- KML ---- */
+function tags(el,n){return Array.from(el.getElementsByTagNameNS('*',n));}
+function text(el,n){var t=tags(el,n).shift();return t?t.textContent.trim():'';}
+function coords(s){return s.trim().split(/\s+/).map(function(c){var p=c.split(',');return new Array(+p[1],+p[0]);}).filter(function(p){return isFinite(p[0])&&isFinite(p[1]);});}
+function importKml(str){
+  var doc=new DOMParser().parseFromString(str,'text/xml');
+  if(doc.getElementsByTagName('parsererror').length){alert('That file is not valid KML.');return;}
+  var pts=0,ln=0;
+  tags(doc,'Placemark').forEach(function(pm){
+    var name=text(pm,'name')||'Imported spot';
+    var urls=Array.from(text(pm,'description').matchAll(/<img[^>]+src="(https:\/\/[^"]+)"/g),function(m){return m[1];});
+    var notes=text(pm,'description').replace(/<br\s*\/?>/gi,' ').replace(/<\/?\w+(\s[^<>]*)?>/g,'');
+    tags(pm,'Point').forEach(function(pt){
+      coords(text(pt,'coordinates')).forEach(function(p){
+        if(SPOTS.some(function(s){return s.name===name&&Math.abs(s.lat-p[0])<1e-5&&Math.abs(s.lng-p[1])<1e-5;}))return;
+        SPOTS.push({name:name,corr:'mine',notes:notes,photos:urls,lat:p[0],lng:p[1],user:true});pts++;
+      });
+    });
+    tags(pm,'LineString').forEach(function(l){var p=coords(text(l,'coordinates'));if(p.length){L.polyline(p,{color:'#d9480f',interactive:false}).addTo(lines);ln++;}});
+  });
+  if(pts)save();
+  $('corridor').value='';fillTrains();render();fit();
+  alert('Imported '+pts+' new spots and '+ln+' lines. Lines are not saved after reload.');
+}
+$('kml').onchange=function(){
+  var f=this.files.item(0);if(!f)return;
+  var r=new FileReader();r.onload=function(){importKml(r.result);};r.readAsText(f);this.value='';
+};
+$('export').onclick=function(){
+  var mine=SPOTS.filter(function(s){return s.user;});
+  if(!mine.length){alert('No spots of your own yet.');return;}
+  var k='<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>'+mine.map(function(s){return '<Placemark><name>'+esc(s.name)+'</name><description>'+esc(s.notes||'')+'</description><Point><coordinates>'+s.lng+','+s.lat+'</coordinates></Point></Placemark>';}).join('')+'</Document></kml>';
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(new Array(k,''),{type:'application/vnd.google-earth.kml+xml'}));a.download='my-spots.kml';a.click();
+};
+
+/* ---- train log ---- */
+var LKEY='chaseLog.v1', LOGS=new Array(), trainLayer=L.layerGroup().addTo(map), dots={};
+var draft=null, picking=null;
+function saveLogs(){try{localStorage.setItem(LKEY,JSON.stringify(LOGS));}catch(e){alert('Could not save the train log in this browser. Use Export log now to keep a copy.');}}
+try{var lt=localStorage.getItem(LKEY);if(lt)JSON.parse(lt).forEach(function(g){LOGS.push(g);});}catch(e){}
+function logById(id){return LOGS.find(function(g){return g.id===id;});}
+function lastOf(g){return g.sightings[g.sightings.length-1];}
+function clock(t){return new Date(t).toLocaleString('en-AU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hour12:false});}
+function localInput(t){var d=new Date(t);return new Date(t-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
+function metres(a,b){return L.latLng(a[0],a[1]).distanceTo(L.latLng(b[0],b[1]));}
+
+/* Route geometry: a list of points plus helpers to measure along it */
+function along(path,d){
+  for(var i=1;i<path.length;i++){
+    var s=metres(path[i-1],path[i]);
+    if(d<=s){var f=s?d/s:0;return new Array(path[i-1][0]+(path[i][0]-path[i-1][0])*f,path[i-1][1]+(path[i][1]-path[i-1][1])*f);}
+    d-=s;
+  }
+  return path[path.length-1];
+}
+function lengthOf(path){var t=0;for(var i=1;i<path.length;i++)t+=metres(path[i-1],path[i]);return t;}
+function project(path,p){
+  var best={off:Infinity,d:0}, run=0, k=Math.cos(p[0]*Math.PI/180);
+  for(var i=1;i<path.length;i++){
+    var a=path[i-1],b=path[i],dx=(b[1]-a[1])*k,dy=b[0]-a[0],len=dx*dx+dy*dy;
+    var f=len?Math.max(0,Math.min(1,((p[1]-a[1])*k*dx+(p[0]-a[0])*dy)/len)):0;
+    var q=new Array(a[0]+dy*f,a[1]+(b[1]-a[1])*f), off=metres(p,q), s=metres(a,b);
+    if(off<best.off)best={off:off,d:run+s*f};
+    run+=s;
+  }
+  return best;
+}
+
+/* Shortest path over OpenStreetMap rail lines */
+function shortest(ways,from,to){
+  var nodes=new Map();
+  function node(p){var k=p.lat+','+p.lon;var n=nodes.get(k);if(!n){n={p:new Array(p.lat,p.lon),e:new Array(),d:Infinity,prev:null};nodes.set(k,n);}return n;}
+  ways.forEach(function(w){
+    if(!w.geometry)return;
+    var cost=w.tags&&w.tags.service?3:1;
+    for(var i=1;i<w.geometry.length;i++){
+      var a=node(w.geometry[i-1]),b=node(w.geometry[i]),m=metres(a.p,b.p)*cost;
+      a.e.push({n:b,m:m});b.e.push({n:a,m:m});
+    }
+  });
+  function nearest(p){var best=null,bd=Infinity;nodes.forEach(function(n){var d=metres(p,n.p);if(d<bd){bd=d;best=n;}});return {n:best,d:bd};}
+  var s=nearest(from),t=nearest(to);
+  if(!s.n||s.d>3000)throw new Error('no railway within 3 km of where you saw it');
+  if(t.d>10000)throw new Error('no railway within 10 km of the destination');
+  var heap=new Array();
+  function push(d,n){var i=heap.push({d:d,n:n})-1;while(i){var u=(i-1)>>1;if(heap[u].d<=heap[i].d)break;var x=heap[u];heap[u]=heap[i];heap[i]=x;i=u;}}
+  function pop(){var top=heap[0],end=heap.pop();if(heap.length){heap[0]=end;var i=0;for(;;){var c=2*i+1;if(c>=heap.length)break;if(c+1<heap.length&&heap[c+1].d<heap[c].d)c++;if(heap[i].d<=heap[c].d)break;var x=heap[c];heap[c]=heap[i];heap[i]=x;i=c;}}return top;}
+  s.n.d=0;push(0,s.n);
+  while(heap.length){
+    var it=pop();if(it.d>it.n.d)continue;if(it.n===t.n)break;
+    it.n.e.forEach(function(e){var nd=it.d+e.m;if(nd<e.n.d){e.n.d=nd;e.n.prev=it.n;push(nd,e.n);}});
+  }
+  if(t.n.d===Infinity)throw new Error('the rail lines do not connect');
+  var path=new Array();for(var n=t.n;n;n=n.prev)path.push(n.p);
+  path.reverse();
+  var slim=new Array(path[0]);
+  for(var i=1;i<path.length;i++)if(i===path.length-1||metres(slim[slim.length-1],path[i])>30)slim.push(path[i]);
+  return slim;
+}
+function fetchRoute(from,to){
+  var padLat=Math.max(0.5,Math.abs(from[0]-to[0])*0.3), padLng=Math.max(0.5,Math.abs(from[1]-to[1])*0.3);
+  var box=new Array(Math.min(from[0],to[0])-padLat,Math.min(from[1],to[1])-padLng,Math.max(from[0],to[0])+padLat,Math.max(from[1],to[1])+padLng).join(',');
+  var q='[out:json][timeout:60];way["railway"="rail"]('+box+');out tags geom;';
+  return fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:q})})
+    .then(function(r){if(!r.ok)throw new Error('rail map server said '+r.status);return r.json();})
+    .then(function(j){return shortest(j.elements,from,to);});
+}
+function findPlace(name,near){
+  var url='https://photon.komoot.io/api/?limit=5&lat='+near[0]+'&lon='+near[1]+'&q='+encodeURIComponent(name);
+  return fetch(url).then(function(r){if(!r.ok)throw new Error('place search said '+r.status);return r.json();}).then(function(j){
+    var f=j.features.find(function(x){return x.properties.countrycode==='AU';});
+    if(!f)throw new Error('could not find "'+name+'"');
+    return {at:new Array(f.geometry.coordinates[1],f.geometry.coordinates[0]),label:new Array(f.properties.name,f.properties.state).filter(Boolean).join(', ')};
+  });
+}
+
+/* Work out where the dot should go after a new sighting */
+function plan(g){
+  var s=lastOf(g), at=new Array(s.lat,s.lng);
+  if(still(g)){g.path=null;g.note='';return Promise.resolve();}
+  if(g.path&&!g.straight){
+    var p=project(g.path,at);
+    if(p.off<500){s.offset=p.d;g.note='';return Promise.resolve();}
+  }
+  g.note='Finding the track...';drawLogs();
+  var where=g.destAt?Promise.resolve({at:g.destAt,label:g.destLabel||'point picked on map'}):findPlace(g.dest,at);
+  return where.then(function(w){
+    g.destAt=w.at;g.destLabel=w.label;
+    return fetchRoute(at,w.at).then(function(path){g.path=path;g.straight=false;g.note='';},function(err){
+      g.path=new Array(at,w.at);g.straight=true;g.note='Could not follow the track ('+err.message+'). Showing a straight line.';
+    });
+  }).then(function(){s.offset=0;},function(err){g.path=null;g.note=err.message+'. Edit by logging it again and picking the destination on the map.';});
+}
+
+function estimate(g){
+  var s=lastOf(g), at=new Array(s.lat,s.lng);
+  if(still(g)||!g.path||s.offset===undefined)return {at:at,text:'logged '+clock(s.time)};
+  var total=lengthOf(g.path), d=s.offset+s.speed/3.6*Math.max(0,(Date.now()-s.time)/1000);
+  if(d>=total)return {at:along(g.path,total),text:'should have reached '+(g.destLabel||g.dest)};
+  return {at:along(g.path,d),text:s.speed?'about '+Math.round((total-d)/1000)+' km to go, ETA '+clock(Date.now()+(total-d)/(s.speed/3.6)*1000):'stopped'};
+}
+function title(g){return new Array(g.run,g.locos).filter(Boolean).join(' \u00b7 ')||'Train';}
+function still(g){return lastOf(g).speed===null||(!g.dest&&!g.destAt);}
+function logPopup(g){
+  return '<b>'+esc(title(g))+'</b><br>Estimated position: '+esc(estimate(g).text)+'<br><button type="button" data-again="'+g.id+'">Saw it again</button> <button type="button" data-drop="'+g.id+'">Delete log</button>';
+}
+function tick(){
+  LOGS.forEach(function(g){
+    var e=estimate(g), m=dots[g.id];
+    if(m)m.setLatLng(e.at);
+    var el=$('st'+g.id);if(el)el.textContent=e.text;
+  });
+}
+function drawLogs(){
+  trainLayer.clearLayers();dots={};
+  $('logs').innerHTML=LOGS.slice().reverse().map(function(g){
+    var rows=g.sightings.map(function(s,i){
+      var prev=g.sightings[i-1], avg='';
+      if(prev&&g.path&&!g.straight&&s.time>prev.time){
+        var km=Math.abs(project(g.path,new Array(s.lat,s.lng)).d-project(g.path,new Array(prev.lat,prev.lng)).d)/1000;
+        if(project(g.path,new Array(prev.lat,prev.lng)).off<500)avg=', averaged '+Math.round(km/((s.time-prev.time)/3600000))+' km/h';
+      }
+      return '<li>'+clock(s.time)+(s.speed===null?'':', '+s.speed+' km/h')+avg+(s.notes?': '+esc(s.notes):'')+' <a href="#" data-see="'+s.lat+','+s.lng+'">map</a></li>';
+    }).join('');
+    return '<div class="card"><b>'+esc(title(g))+'</b><small>'+esc(g.wagons||'Wagons not noted')+'<br>'+esc(g.origin||'?')+' to '+esc(g.destLabel||g.dest||'?')+'</small>'
+      +'<small id="st'+g.id+'"></small>'+(g.note?'<small>'+esc(g.note)+'</small>':'')
+      +'<details><summary>'+g.sightings.length+' sighting'+(g.sightings.length>1?'s':'')+'</summary><ol>'+rows+'</ol></details>'
+      +'<button type="button" data-again="'+g.id+'">Saw it again</button> <button type="button" data-drop="'+g.id+'">Delete log</button></div>';
+  }).join('')||'<small>Nothing logged yet.</small>';
+  LOGS.forEach(function(g){
+    if(Date.now()-lastOf(g).time>43200000)return; /* no dot after 12 hours */
+    if(g.path)L.polyline(g.path,{color:'#7b2cbf',weight:3,opacity:0.6,dashArray:g.straight?'6 8':null,interactive:false}).addTo(trainLayer);
+    var m=L.circleMarker(estimate(g).at,{radius:9,color:'#fff',weight:3,fillColor:'#7b2cbf',fillOpacity:1,bubblingMouseEvents:false}).addTo(trainLayer);
+    m.bindPopup(function(){return logPopup(g);});
+    m.bindTooltip(esc(title(g))+(still(g)?', logged '+clock(lastOf(g).time):''),{direction:'top'});
+    dots[g.id]=m;
+  });
+  tick();
+}
+setInterval(tick,2000);
+
+/* ---- log form ---- */
+function showPlaces(){
+  $('lWhere').textContent=draft.at?'Seen at '+draft.at[0].toFixed(4)+', '+draft.at[1].toFixed(4):'Seen at: not set yet';
+  $('lDestPicked').textContent=draft.destAt?'Destination set: '+(draft.destLabel||'point picked on map'):'';
+}
+function useGps(){
+  if(meDot){var p=meDot.getLatLng();draft.at=new Array(p.lat,p.lng);showPlaces();return;}
+  if(!navigator.geolocation){showPlaces();return;}
+  var mine=draft;$('lWhere').textContent='Finding you...';
+  navigator.geolocation.getCurrentPosition(function(pos){if(draft===mine&&!mine.at){mine.at=new Array(pos.coords.latitude,pos.coords.longitude);showPlaces();}},
+    function(){if(draft===mine){showPlaces();}},{enableHighAccuracy:true,timeout:15000});
+}
+function openLog(g){
+  map.closePopup();
+  var s=g?lastOf(g):null;
+  draft={id:g?g.id:null,at:null,destAt:g?g.destAt:null,destLabel:g?g.destLabel:''};
+  $('lForm').reset();
+  $('lTitle').textContent=g?'Saw it again':'Log a train';
+  $('lRun').value=g&&g.run||'';$('lLocos').value=g?g.locos:'';$('lWagons').value=g?g.wagons:'';$('lOrigin').value=g?g.origin:'';$('lDest').value=g?g.dest:'';
+  $('lSpeed').value=s&&s.speed!==null?s.speed:'';$('lTime').value=localInput(Date.now());
+  $('lModal').style.display='flex';showPlaces();useGps();
+}
+function pickOnMap(what){
+  picking=what;$('lModal').style.display='none';
+  $('pickBar').textContent=what==='at'?'Tap the map where you saw the train':'Tap the destination on the map';
+  $('pickBar').style.display='block';
+}
+function picked(ll){
+  if(picking==='at')draft.at=new Array(ll.lat,ll.lng);
+  else{draft.destAt=new Array(ll.lat,ll.lng);draft.destLabel='';}
+  picking=null;$('pickBar').style.display='none';$('lModal').style.display='flex';showPlaces();
+}
+$('lGps').onclick=function(){draft.at=null;useGps();};
+$('lPick').onclick=function(){pickOnMap('at');};
+$('lPickDest').onclick=function(){pickOnMap('dest');};
+$('lDest').oninput=function(){draft.destAt=null;draft.destLabel='';showPlaces();};
+$('lCancel').onclick=function(){$('lModal').style.display='none';draft=null;};
+$('lForm').onsubmit=function(e){
+  e.preventDefault();
+  if(!draft.at){alert('Set where you saw it: use your location or pick it on the map.');return;}
+  var g=draft.id?logById(draft.id):null;
+  if(!g){g={id:'t'+Date.now(),sightings:new Array(),path:null,dest:'',destAt:null,destLabel:''};LOGS.push(g);}
+  var newDest=$('lDest').value.trim(), changed=newDest!==g.dest||String(draft.destAt)!==String(g.destAt);
+  g.run=$('lRun').value.trim().toUpperCase();g.locos=$('lLocos').value.trim();g.wagons=$('lWagons').value.trim();g.origin=$('lOrigin').value.trim();
+  g.dest=newDest;g.destAt=draft.destAt;g.destLabel=draft.destLabel;
+  if(changed)g.path=null;
+  g.sightings.push({time:new Date($('lTime').value).getTime()||Date.now(),lat:draft.at[0],lng:draft.at[1],speed:$('lSpeed').value===''?null:Math.max(0,+$('lSpeed').value||0),notes:$('lNotes').value.trim()});
+  g.sightings.sort(function(a,b){return a.time-b.time;});
+  $('lModal').style.display='none';draft=null;
+  saveLogs();drawLogs();
+  plan(g).then(function(){if(LOGS.indexOf(g)>=0){saveLogs();drawLogs();}});
+};
+document.addEventListener('click',function(e){
+  if(!e.target.getAttribute)return;
+  var again=e.target.getAttribute('data-again'), drop=e.target.getAttribute('data-drop'), see=e.target.getAttribute('data-see');
+  if(again)openLog(logById(again));
+  if(drop&&confirm('Delete this log and its train from the map?')){LOGS.splice(LOGS.indexOf(logById(drop)),1);map.closePopup();saveLogs();drawLogs();}
+  if(see){e.preventDefault();map.setView(see.split(',').map(Number),14);}
+},true);
+$('logBtn').onclick=function(){openLog(null);};
+$('logExport').onclick=function(){
+  if(!LOGS.length){alert('Nothing logged yet.');return;}
+  function cell(v){v=String(v===undefined||v===null?'':v);if(/^[=+\-@]/.test(v)&&isNaN(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"';}
+  var rows=new Array('Time,Run number,Locomotives,Wagons,Origin,Destination,Speed km/h,Latitude,Longitude,Notes');
+  LOGS.forEach(function(g){g.sightings.forEach(function(s){rows.push(new Array(localInput(s.time).replace('T',' '),g.run||'',g.locos,g.wagons,g.origin,g.dest||g.destLabel,s.speed,s.lat,s.lng,s.notes).map(cell).join(','));});});
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(new Array('\ufeff'+rows.join('\r\n'),''),{type:'text/csv'}));a.download='train-log.csv';a.click();
+};
+var logCtl=L.control({position:'topleft'});
+logCtl.onAdd=function(){var b=L.DomUtil.create('button');b.type='button';b.id='logMapBtn';b.textContent='+ Log train';L.DomEvent.disableClickPropagation(b);b.onclick=function(){openLog(null);};return b;};
+logCtl.addTo(map);
+drawLogs();
+
+/* ---- spots from doc.kml ---- */
+/* spots.js is written by "Open planner.bat"; on a website doc.kml is read directly. */
+function useKml(str){
+  var doc=new DOMParser().parseFromString(str,'text/xml');
+  if(doc.getElementsByTagName('parsererror').length){alert('doc.kml could not be read, so the built-in spots are shown.');return;}
+  var old=SPOTS.filter(function(s){return !s.user;}), found=new Array();
+  function same(a,b){return a.name===b.name&&Math.abs(a.lat-b.lat)<1e-5&&Math.abs(a.lng-b.lng)<1e-5;}
+  function corrFor(x){
+    var best='mine', bd=100000;
+    old.forEach(function(o){var d=metres(new Array(x.lat,x.lng),new Array(o.lat,o.lng));if(same(o,x))d=-1;if(d<bd){bd=d;best=o.corr;}});
+    return best==='mine'&&x.lng<129?'wa':best;
+  }
+  tags(doc,'Placemark').forEach(function(pm){
+    var desc=text(pm,'description');
+    var urls=Array.from(desc.matchAll(/<img[^>]+src="(https:\/\/[^"]+)"/g),function(m){return m[1];});
+    if(!urls.length)tags(pm,'Data').forEach(function(d){if(d.getAttribute('name')==='gx_media_links')urls=text(d,'value').split(/\s+/).filter(Boolean);});
+    var notes=desc.replace(/<br\s*\/?>/gi,' ').replace(/<\/?\w+(\s[^<>]*)?>/g,'').trim();
+    tags(pm,'Point').forEach(function(pt){
+      coords(text(pt,'coordinates')).forEach(function(p){
+        var x={name:text(pm,'name')||'Unnamed spot',notes:notes,photos:urls,lat:p[0],lng:p[1],user:false};
+        x.corr=corrFor(x);found.push(x);
+      });
+    });
+  });
+  if(!found.length)return;
+  var mine=SPOTS.filter(function(s){return s.user&&!found.some(function(f){return same(f,s);});});
+  SPOTS.length=0;
+  found.concat(mine).forEach(function(s){SPOTS.push(s);});
+}
+load(); if(window.KML_TEXT)useKml(window.KML_TEXT); fillTrains(); $('corridor').value=''; $('corridor').onchange();
+if(/^https?:$/.test(location.protocol))fetch('doc.kml',{cache:'no-store'}).then(function(r){if(r.ok)return r.text().then(function(t){useKml(t);render();fit();});}).catch(function(){});
+</script>
+</body>
+</html>
