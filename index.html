@@ -135,6 +135,19 @@ body.cloudy #colours{display:none}
 #faceBox button{background:transparent;color:inherit;border:0;font-size:20px;min-width:44px;min-height:44px}
 #faceBox.keep{background:#1b6e2a}#faceBox.turn{background:#111;border:4px solid #ffd400;color:#ffd400}#faceBox.side{background:#1c4fa0}
 .me-arrow{background:none;border:0}
+#nearBox .card b{display:inline}
+#nearBox .card .info>b{display:inline}
+#nearBox button.moreBtn{min-width:30px;padding:2px 6px;margin-right:2px;background:#fff;color:#16202c;border:1px solid #8a97a8;border-radius:6px;font-size:14px;vertical-align:middle}
+.det{margin-top:8px;background:#fff;color:#16202c;border:1px solid #d5dde7;border-radius:6px;padding:8px 10px;cursor:default}
+.det h4{margin:8px 0 2px;font-size:15px;font-weight:800}
+.det h4:first-child{margin-top:0}
+.det p{margin:2px 0;font-size:13px;line-height:1.7}
+.det p.off{color:#9a9a9a}
+.det p.credit{font-size:11px;color:#777;margin-top:8px}
+.det .tm{display:inline-block;border-radius:4px;padding:0 5px;line-height:1.5}
+.det .tm.now{background:#dcefdc;color:#256029;font-weight:700}
+.det .tm.soon{background:#f6eec8;color:#6b5500;font-weight:700}
+.det .tm.gone{background:#f4dddd;color:#8e2f2f}
 </style>
 </head>
 <body>
@@ -925,6 +938,42 @@ function nearOrigin(){
 }
 function straight(from){return pool().map(function(s){return {s:s,d:map.distance(from,L.latLng(s.lat,s.lng))};}).sort(function(a,b){return a.d-b.d;});}
 function poolKey(){return pool().map(function(s){return s.lat+','+s.lng;}).join(';');}
+/* ---- fold-out details on each nearby card ---- */
+var openSpots=new Set();
+function spotKey(s){return s.name+'|'+s.lat+','+s.lng;}
+function timeChips(text,shift,s,c){ /* wrap each listed time, coloured against the time now */
+  var re=/dawn and dusk|around \d{1,4}(?: and \d{4})?|(?:dawn|sunrise|\d{1,2}:\d\d|\d{1,4})\s*(?:-|to)\s*(?:sunset\s*\/\s*twilight|twilight|dusk|sunset|\d{1,2}:\d\d|\d{1,4})/gi;
+  return esc(text).replace(re,function(t){
+    var w=parseWindows(t).map(function(r){return r.map(function(x){
+      if(typeof x==='number')return x-shift;
+      var up=/dawn|sunrise/.test(x), alt=/sunrise|sunset/.test(x)?-0.833:-6;
+      return sunClock(s.lat,s.lng,c.date,alt,!up)+(x==='dawn+'?60:x==='dusk-'?-60:0);
+    });});
+    var k=w.some(function(r){return c.std>=r[0]&&c.std<=r[1];})?'now':w.some(function(r){return (r[0]>c.std&&r[0]-c.std<=30)||(c.std>r[1]&&c.std-r[1]<=30);})?'soon':w.every(function(r){return c.std>r[1];})?'gone':'';
+    return '<span class="tm '+k+'">'+t+'</span>';
+  });
+}
+function detailHtml(s){
+  var c=spotClock(s,new Date()), doy=(c.date-Date.UTC(c.date.getUTCFullYear(),0,1))/864e5+1;
+  var summerNow=(1+Math.cos(2*Math.PI*(doy+10)/365))/2>=0.5;
+  var n=String(s.notes||'').replace(/\u00a0/g,' '), credit='';
+  n=n.replace(/photos? by[^.]*\.?\s*$/i,function(m){credit=m;return '';});
+  var parts=n.split(/((?:[A-Za-z]+-bound|eastbound|westbound)(?:\s+SUN)?\s*:)/i), h='';
+  function plain(t){return t.trim()?'<p>'+esc(t.trim())+'</p>':'';}
+  function body(t){
+    var bits=t.split(/(summer\s*:|winter\s*:?)/i), out=plain('');
+    if(bits[0].trim())out+='<p>'+(overcast()?esc(bits[0].trim()):timeChips(bits[0].trim(),c.dst,s,c))+'</p>';
+    for(var i=1;i<bits.length;i+=2){
+      var summer=/^s/i.test(bits[i]), live=summer===summerNow, txt=(bits[i+1]||'').trim();
+      out+='<p'+(live?'':' class="off"')+'><strong>'+(summer?'Summer':'Winter')+':</strong> '+(live&&!overcast()?timeChips(txt,summer&&s.lng>=129?60:0,s,c):esc(txt))+'</p>';
+    }
+    return out;
+  }
+  h+=parts.length>1?plain(parts[0]):body(parts[0]);
+  for(var i=1;i<parts.length;i+=2)h+='<h4>'+esc(parts[i].replace(/\s*:$/,''))+':</h4>'+body(parts[i+1]||'');
+  if(credit)h+='<p class="credit">'+esc(credit)+'</p>';
+  return '<div class="det">'+(h||'<p>No details listed.</p>')+'</div>';
+}
 function drawNear(){
   if($('origin')){var key=$('origin').value+Array.from(document.querySelectorAll('select.leg')).map(function(e){return e.value;}).join();if(key!==drawNear.route){drawNear.route=key;passedAt=0;}}
   syncPins();
@@ -957,13 +1006,13 @@ function drawNear(){
     var spare=e&&!e.passed&&!e.stopped&&!late?(e.soonest-now.getTime())/1000-drive-120:null;
     /* solid red: under 3 minutes from flashing. Green still needs your location and a road time. */
     var mk=spare===null||spare<0?'':spare<180?' near3':o.me&&by?' sure':'';
-    return '<div class="card spot'+(late?' risk':'')+mk+'" role="button" tabindex="0" data-near="'+i+'"'+(x.s.crossing?' style="background:#cfe3ff;color:#0b2550;border-color:#1c64d9"':l.good?' style="background:#c8f0c8;color:#10300f;border-color:#2e8b2e"':l.close?' style="background:#fff3a8;color:#3a3000;border-color:#c9a800"':l.none?' style="background:#333;color:#ff7b72;border-color:#ff3b30"':'')+'><div class="info">'+(isTarget(x.s)?'<div class="goingTag">&#10003; GOING HERE</div><br>':'')+'<b>'+esc(x.s.name)+'</b>'+(overcast()||x.s.crossing||!windowLabel(x.s)?'':' <span class="win">'+windowLabel(x.s)+'</span>')+'<ul>'+(late?'<li><b class="v">Tight: the train could beat you there</b></li>':'')+(mk?'<li><b class="v">'+(mk===' sure'?'You should make it':'Cutting it fine')+': '+(spare<60?'under 1 min':Math.floor(spare/60)+' min')+' spare</b></li>':'')
+    return '<div class="card spot'+(late?' risk':'')+mk+'" role="button" tabindex="0" data-near="'+i+'"'+(x.s.crossing?' style="background:#cfe3ff;color:#0b2550;border-color:#1c64d9"':l.good?' style="background:#c8f0c8;color:#10300f;border-color:#2e8b2e"':l.close?' style="background:#fff3a8;color:#3a3000;border-color:#c9a800"':l.none?' style="background:#333;color:#ff7b72;border-color:#ff3b30"':'')+'><div class="info">'+(isTarget(x.s)?'<div class="goingTag">&#10003; GOING HERE</div><br>':'')+(x.s.crossing?'':'<button type="button" class="moreBtn" data-more aria-expanded="'+openSpots.has(spotKey(x.s))+'" aria-label="Times and directions">'+(openSpots.has(spotKey(x.s))?'&#9662;':'&#9656;')+'</button> ')+'<b>'+esc(x.s.name)+'</b>'+(overcast()||x.s.crossing||!windowLabel(x.s)?'':' <span class="win">'+windowLabel(x.s)+'</span>')+'<ul>'+(late?'<li><b class="v">Tight: the train could beat you there</b></li>':'')+(mk?'<li><b class="v">'+(mk===' sure'?'You should make it':'Cutting it fine')+': '+(spare<60?'under 1 min':Math.floor(spare/60)+' min')+' spare</b></li>':'')
       +(e?(e.passed||e.stopped?'<li>Train: '+v(esc(e.text))+'</li>':'<li>Train arrives '+v(hhm(e.eta))+(e.eta<Date.now()?' (due now)':' (in '+v(dur((e.eta-Date.now())/60000))+')')+'</li>'+(e.eta-e.soonest>240000?'<li>Could be as early as '+v(hhm(e.soonest))+'</li>':'')):'')
       +(e&&!e.passed&&!e.stopped?(late&&Date.now()+(drive+120)*1000>e.eta?'<li><b class="v">Very tight: you may just miss it</b></li>':'')+runBits(latestLog(),x.s):'')
       +'<li>You arrive '+v(hhm(Date.now()+drive*1000))+' ('+v(dur(drive/60))+' drive'+(by?'':', estimate')+')</li>'
       +'<li>'+v(km)+(by?' by road':' straight line')+'</li>'
       +(l.text?'<li>'+esc(l.text).replace(/^(Good now|Good today|Next|Starts in \d+ min|Ended \d+ min ago|No times listed|Nothing suits this time of year|No good time today|No more good times today)/,'<b class="v">$1</b>')+'</li>':'')
-      +(e&&!e.passed&&!e.stopped?'<li class="fine">Train speed '+e.kmh+' km/h, '+esc(e.how)+'</li>':'')+'</ul></div>'+(late?goBtn(x.s).replace('class="go"','class="go late"'):goBtn(x.s))+headBtn(x.s)+'</div>';
+      +(e&&!e.passed&&!e.stopped?'<li class="fine">Train speed '+e.kmh+' km/h, '+esc(e.how)+'</li>':'')+'</ul>'+(!x.s.crossing&&openSpots.has(spotKey(x.s))?detailHtml(x.s):'')+'</div>'+(late?goBtn(x.s).replace('class="go"','class="go late"'):goBtn(x.s))+headBtn(x.s)+'</div>';
   }).join('');
   $('etaMsg').textContent=etaStatus()+(dropped?' '+dropped+' nearby spot'+(dropped>1?'s':'')+' hidden: you would be too late.':'');
   syncPins();
@@ -990,6 +1039,8 @@ function openNear(e){
   if(e.target.closest('a')||(e.type==='keydown'&&e.target.closest('button')))return;
   var c=e.target.closest('[data-near]');if(!c)return;
   var s=(e.currentTarget.id==='nearX'?xShown:nearShown)[+c.getAttribute('data-near')].s;
+  if(e.target.closest('[data-more]')){var k=spotKey(s);if(openSpots.has(k))openSpots.delete(k);else openSpots.add(k);drawNear();return;}
+  if(e.target.closest('.det'))return;
   var head=e.target.closest('[data-head]');
   if(head){setTarget(head.getAttribute('data-head')==='stop'?null:s);return;}
   map.setView(new Array(s.lat,s.lng),14);
@@ -1825,6 +1876,79 @@ function faceCheck(){
 }
 $('faceBox').onclick=function(e){if(e.target.closest('button')){face.skip=face.key;faceCheck();}};
 setInterval(faceCheck,2000);
+</script>
+<script>
+(function(){
+var MK='trackside.marks', marks={};
+try{marks=JSON.parse(localStorage.getItem(MK))||{};}catch(e){}
+function mark(s){return marks[spotKey(s)]||(marks[spotKey(s)]={});}
+function save(){try{localStorage.setItem(MK,JSON.stringify(marks));}catch(e){alert('Could not save on this device.');}}
+function kind(s){return /drone/i.test(s.name)?'drone':/bridge/i.test(s.name)?'bridge':/\bLX\b|level crossing/i.test(s.name)?'lx':'other';}
+function el(html){var d=document.createElement('div');d.innerHTML=html;return d.firstChild;}
+/* filters, favourites and visited */
+var f=el('<div><label>Spot type<select id="fType"><option value="">All types</option><option value="lx">Level crossings</option><option value="bridge">Bridges</option><option value="drone">Drone</option><option value="other">Other</option></select></label><label>Show<select id="fMine"><option value="">All spots</option><option value="fav">Favourites</option><option value="new">Not shot yet</option></select></label><button type="button" id="planBtn">Suggest a chase plan</button><div id="plan"></div></div>');
+$('near').before(f);
+var shown0=shownOnMap;
+shownOnMap=function(s){var t=$('fType').value,m=$('fMine').value,k=marks[spotKey(s)]||{};return (!t||kind(s)===t)&&(m!=='fav'||k.f)&&(m!=='new'||!k.v)&&shown0(s);};
+$('fType').onchange=$('fMine').onchange=function(){road=null;drawNear();};
+var det0=detailHtml;
+detailHtml=function(s){var k=marks[spotKey(s)]||{},key=esc(spotKey(s)).replace(/"/g,'&quot;');
+  return det0(s).replace(/<\/div>$/,'<p data-key="'+key+'"><button type="button" data-m="f">'+(k.f?'&#9733; Favourite':'&#9734; Favourite')+'</button> <button type="button" data-m="v">'+(k.v?'&#10003; Shot it':'Mark as shot')+'</button> <button type="button" data-m="n">Parking/access note</button></p>'+(k.n?'<p><strong>Parking/access:</strong> '+esc(k.n)+'</p>':'')+'</div>');};
+$('near').addEventListener('click',function(e){
+  var b=e.target.closest('[data-m]');if(!b)return;
+  var key=b.parentNode.getAttribute('data-key'),k=marks[key]||(marks[key]={}),m=b.getAttribute('data-m');
+  if(m==='n'){var t=prompt('Parking and access note',k.n||'');if(t===null)return;k.n=t.trim();}else k[m]=!k[m];
+  save();road=null;drawNear();
+});
+/* chase plan: earliest spots you can reach before the train, one after another */
+$('planBtn').onclick=function(){
+  if(!latestLog()){$('plan').textContent='Begin a chase and save the train first.';return;}
+  var at=nearOrigin().at, t=Date.now(), steps=new Array();
+  var list=SPOTS.filter(function(s){return legNotes(s)!==null&&shownOnMap(s);}).map(function(s){return {s:s,e:trainEta(s)};}).filter(function(x){return x.e&&!x.e.passed&&!x.e.stopped;}).sort(function(a,b){return a.e.eta-b.e.eta;});
+  list.forEach(function(x){
+    var drive=map.distance(at,L.latLng(x.s.lat,x.s.lng))*1.3/80*3600;
+    if(steps.length<4&&t+drive+120000<=x.e.soonest&&(!steps.length||map.distance(at,L.latLng(x.s.lat,x.s.lng))>2000)){
+      steps.push('<li><b style="display:inline">'+esc(x.s.name)+'</b>: train about '+hhm(x.e.eta)+', drive about '+dur(drive/60000*1)+'</li>');
+      at=L.latLng(x.s.lat,x.s.lng);t=x.e.eta+60000;
+    }
+  });
+  $('plan').innerHTML=steps.length?'<ol>'+steps.join('')+'</ol><small>Rough driving estimates. Tap again after each sighting.</small>':'No spot found that you can clearly reach first.';
+};
+/* cloud forecast (Open-Meteo) */
+var wx={};
+function cloud(s,when){
+  var k=s.lat.toFixed(1)+','+s.lng.toFixed(1),c=wx[k];
+  if(!c||Date.now()-c.got>18e5){c=wx[k]={got:Date.now()};fetch('https://api.open-meteo.com/v1/forecast?latitude='+s.lat.toFixed(2)+'&longitude='+s.lng.toFixed(2)+'&hourly=cloud_cover&timeformat=unixtime&forecast_days=2').then(function(r){return r.json();}).then(function(j){c.h=j.hourly;decorate();}).catch(function(){});}
+  if(!c.h)return null;
+  var i=c.h.time.findIndex(function(t){return Math.abs(t*1000-when)<=18e5;});
+  return i<0?null:c.h.cloud_cover[i];
+}
+function decorate(){
+  Array.from(document.querySelectorAll('#near .card')).forEach(function(card){
+    var x=nearShown[+card.getAttribute('data-near')],ul=card.querySelector('ul');if(!x||!ul||x.s.crossing)return;
+    var e=trainEta(x.s),n=cloud(x.s,e&&e.eta?e.eta:Date.now());if(n===null)return;
+    var li=ul.querySelector('.wx')||ul.appendChild(el('<li class="wx"></li>'));
+    li.textContent='Cloud '+(e&&e.eta?'when the train arrives: ':'now: ')+n+'%';
+  });
+}
+new MutationObserver(decorate).observe($('near'),{childList:true});
+/* backup, restore and offline photos (Planner tab) */
+var box=el('<div><h2>Backup and offline</h2><button type="button" id="bk">Save backup</button> <label>Restore backup <input type="file" id="rs" accept=".json"></label><button type="button" id="off">Save photos for offline</button><small id="offMsg"></small></div>');
+$('side').appendChild(box);
+$('bk').onclick=function(){var d={};for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(/^(trackside|chase)/i.test(k))d[k]=localStorage.getItem(k);}var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(new Array(JSON.stringify(d)),{type:'application/json'}));a.download='trackside-backup.json';a.click();};
+$('rs').onchange=function(){var file=this.files[0];if(!file||!confirm('Replace logs and favourites on this device with the backup?'))return;file.text().then(function(t){var d=JSON.parse(t);Object.keys(d).forEach(function(k){if(/^(trackside|chase)/i.test(k))localStorage.setItem(k,d[k]);});location.reload();}).catch(function(){alert('That backup could not be read.');});};
+var web=location.protocol==='https:'&&'serviceWorker' in navigator;
+if(web)navigator.serviceWorker.register('sw.js').catch(function(){});
+$('off').onclick=async function(){
+  if(!web){$('offMsg').textContent='Offline saving works on the website only.';return;}
+  var n=0;
+  for(var s of SPOTS){var base=s.name.replace(/[^\p{L}\p{N}_ .-]/gu,' ').trim();
+    for(var i=1;i<=(s.photos||new Array()).length;i++){for(var ext of new Array('png','jpg','webp','gif')){try{var r=await fetch('photos/'+encodeURIComponent(base+' '+i+'.'+ext));if(r.ok){n++;break;}}catch(e){}}}
+    $('offMsg').textContent='Saved '+n+' photos...';}
+  $('offMsg').textContent='Done: '+n+' photos saved.';
+};
+road=null;drawNear();
+})();
 </script>
 </body>
 </html>
