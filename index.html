@@ -161,6 +161,11 @@ body.cloudy #colours{display:none}
 #gate form{color:#fff;text-shadow:0 1px 4px #000}#gate h1{color:#fff}#gate label{color:#fff}#gate input{background:#fff;color:#111;border:1px solid #fff;border-radius:6px;min-height:44px;text-shadow:none}
 #gate button{text-shadow:none}#gate p{color:#ffb4ab}
 @media(max-width:700px) and (orientation:portrait){#gate{align-items:flex-start!important;background-position:24.5% center!important;padding-top:calc(env(safe-area-inset-top) + 6vh)}}
+.xpin i{display:block;width:11px;height:11px;margin:4px;background:#ffb000;border:2px solid #1a1a1a;transform:rotate(45deg)}
+#gate .keep{display:flex;align-items:center;gap:8px;margin-top:10px}#gate .keep input{width:auto}
+#topOut{font-size:12px;margin:2px 0 4px}
+#near .fav{display:block;margin-top:6px}
+#near .fav[aria-pressed=true]{background:#ffd54a;color:#3a2c00}
 </style>
 </head>
 <body>
@@ -772,7 +777,7 @@ function headBtn(s){var on=isTarget(s);return '<button type="button" class="head
 function goBtn(s){return '<a class="go" target="_blank" rel="noopener" href="'+goUrl(s)+'" aria-label="Navigate to '+esc(s.name).replace(/"/g,'&quot;')+'">&#10148;<br>Go</a><a class="go sv" target="_blank" rel="noopener" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+s.lat+','+s.lng+'" aria-label="Street View of '+esc(s.name).replace(/"/g,'&quot;')+'">&#128065;<br>View</a>';}
 /* red, named pins for whatever has a card */
 function hilite(){
-  var list=nearShown.concat(xShown).map(function(x){return x.s;});
+  var list=nearShown.map(function(x){return x.s;}).filter(function(s){return !s.crossing;});
   var key=list.map(function(s){return s.name+s.lat;}).join('|');
   if(!hiLayer)hiLayer=L.layerGroup().addTo(map);
   if(key===hiKey)return; hiKey=key; hiLayer.clearLayers();
@@ -937,7 +942,20 @@ function windowLabel(s){
   return hm(w.a)+'\u2013'+hm(w.b);
 }
 function v(t){return '<b class="v">'+t+'</b>';}
+/* level crossings that are not photo spots: small amber diamonds */
+var xPins=null, xPinsFrom=null;
+function drawCrossPins(){
+  if(!xPins)xPins=L.layerGroup().addTo(map);
+  var on=$('showX').checked, key=on?crossings:null;
+  if(key===xPinsFrom)return; xPinsFrom=key; xPins.clearLayers();
+  if(!on)return;
+  crossings.forEach(function(s){
+    var icon=L.divIcon({className:'xpin',html:'<i></i>',iconSize:new Array(22,22),iconAnchor:new Array(11,11)});
+    L.marker(new Array(s.lat,s.lng),{icon:icon,title:s.name,zIndexOffset:-500}).addTo(xPins).bindPopup(function(){return crossPopup(s);});
+  });
+}
 function drawX(from,fresh){
+  drawCrossPins();
   var list=fresh?roadSort(road.list.filter(function(x){return x.s.crossing;})):nearestX(from);
   if(!$('showX').checked)list=new Array();
   xShown=list.slice(0,xCount);
@@ -1008,6 +1026,10 @@ function drawNear(){
     if(sp)mine={s:sp,d:map.distance(o.at,L.latLng(sp.lat,sp.lng)),road:null};
     if(mine)list=new Array(mine).concat(list.filter(function(x){return !isTarget(x.s);}));
   }
+  if(latestLog()&&window.isFav){
+    var score=function(x){return (fresh&&x.road!==null?x.time:x.d*1.3/80*3.6)-(isFav(x.s)?900:0);};
+    list=list.slice().sort(function(a,b){return score(a)-score(b);});
+  }
   nearShown=list.slice(0,nearCount);
   var from=o.me?'you':'the map centre';
   $('nearFrom').textContent=(fresh?'Driving distance from '+from+'.':road&&road.failed?'Road distances unavailable, showing straight-line from '+from+'.':'Getting road distances from '+from+'...')+($('nearSel').value==='me'&&!o.me?' Your location is not on.':'');
@@ -1038,7 +1060,7 @@ function drawNear(){
   hilite();
 }
 function askRoad(){
-  var o=nearOrigin(), list=straight(o.at).slice(0,Math.min(Math.max(25,nearCount+10),65)), n=list.length, total=poolKey();
+  var o=nearOrigin(), list=straight(o.at).filter(function(x,i){return i<Math.min(Math.max(25,nearCount+10),65)||(i<400&&window.isFav&&isFav(x.s));}).slice(0,65), n=list.length, total=poolKey();
   if(!n)return;
   if(road&&road.failed&&Date.now()-roadAsked<30000)return;
   list=list.concat(nearestX(o.at));
@@ -2091,6 +2113,10 @@ var SUPABASE_URL='https://vmyufgfvkksaennpwhkp.supabase.co';
 var SUPABASE_KEY='sb_publishable_B4RTRNr3PEKS99uVwKfmKw_CR9cQGyh';
 </script>
 <script>
+/* "Remember me" unticked: forget the login once the app or tab has been closed */
+try{if(localStorage.getItem('tsauth.remember')==='0'&&!sessionStorage.getItem('tsauth.alive'))localStorage.removeItem('tsauth.session');}catch(e){}
+</script>
+<script>
 (function(){
 var S='tsauth.session', O='tsauth.owner', D='tsauth.dirty', MK='trackside.marks';
 function get(k,d){try{var v=localStorage.getItem(k);return v===null?d:JSON.parse(v);}catch(e){return d;}}
@@ -2108,7 +2134,7 @@ function call(fn,args){
     .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();});
 }
 
-var gate=mk('div','<form id="lgForm"><h1>Trackside</h1><label>Username<input id="lgUser" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label><label for="lgPass">Password</label><div class="pw"><input id="lgPass" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required><button type="button" id="lgEye" aria-label="Show password" aria-pressed="false">&#128065;</button></div><button type="submit" id="lgGo">Log in</button><p id="lgMsg" role="alert"></p></form>','gate');
+var gate=mk('div','<form id="lgForm"><h1>Trackside</h1><label>Username<input id="lgUser" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label><label for="lgPass">Password</label><div class="pw"><input id="lgPass" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required><button type="button" id="lgEye" aria-label="Show password" aria-pressed="false">&#128065;</button></div><label class="keep"><input type="checkbox" id="lgKeep" checked> Remember me</label><button type="submit" id="lgGo">Log in</button><p id="lgMsg" role="alert"></p></form>','gate');
 document.body.appendChild(gate);
 function lock(on,msg){
   gate.style.display=on?'flex':'none';$('lgMsg').textContent=msg||'';
@@ -2157,6 +2183,7 @@ $('lgForm').onsubmit=function(e){
   call('ts_login',{p_user:$('lgUser').value,p_pass:$('lgPass').value}).then(function(j){
     $('lgGo').disabled=false;
     if(j.error){$('lgMsg').textContent=j.error;return;}
+    try{localStorage.setItem('tsauth.remember',$('lgKeep').checked?'1':'0');sessionStorage.setItem('tsauth.alive','1');}catch(x){}
     $('lgPass').value='';reveal(false);start(j);
   }).catch(function(){$('lgGo').disabled=false;$('lgMsg').textContent='Could not reach the login service. Check your signal. If it keeps happening, the Supabase project may be paused.';});
 };
@@ -2209,6 +2236,124 @@ if(session){lock(false);sync();}else lock(true);
 setInterval(sync,30000);
 window.addEventListener('online',sync);
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')sync();});
+})();
+</script>
+<script>
+(function(){
+var MK='trackside.marks';
+function all(){try{return JSON.parse(localStorage.getItem(MK))||{};}catch(e){return {};}}
+var cache=all(), read=Date.now();
+window.isFav=function(s){if(Date.now()-read>1000){cache=all();read=Date.now();}var k=cache[spotKey(s)];return !!(k&&k.f);};
+/* a star on every spot card */
+function stars(){
+  cache=all();
+  Array.from(document.querySelectorAll('#near .card')).forEach(function(card){
+    var x=nearShown[+card.getAttribute('data-near')], info=card.querySelector('.info');
+    if(!x||!info||x.s.crossing||card.querySelector('.fav'))return;
+    var b=document.createElement('button'), on=isFav(x.s);
+    b.type='button';b.className='fav';b.setAttribute('aria-pressed',on);
+    b.textContent=on?'\u2605 Favourite':'\u2606 Favourite';
+    info.appendChild(b);
+  });
+}
+new MutationObserver(stars).observe($('near'),{childList:true});
+$('near').parentNode.addEventListener('click',function(e){
+  var b=e.target.closest('.fav');if(!b)return;
+  e.stopPropagation();e.preventDefault();
+  var x=nearShown[+b.closest('[data-near]').getAttribute('data-near')], m=all(), key=spotKey(x.s);
+  var k=m[key]||(m[key]={});k.f=!k.f;read=0;
+  nearHtml='';window.setMarks(m); /* saves and redraws */
+  if(window.marksChanged)window.marksChanged(key,k);
+},true);
+/* arrival times: recorded runs (10 or more) combined with the speed you just logged */
+var speed0=speedTo;
+speedTo=function(g,s){
+  var base=speed0(g,s), last=lastOf(g);
+  if(!last.speed)return base;
+  var from=new Array(last.lat,last.lng), to=new Array(s.lat,s.lng), km=trackKm(g,from,to), r=runTimes(from,to);
+  if(!r||r.n<10||!(km>0))return base;
+  var w=0.6*Math.min(1,20/km); /* your speed counts most for close spots */
+  var mine=(1-w)*r.avg+w*km/last.speed*60;
+  return {kmh:km/mine*60,quick:km/Math.min(r.quick,mine)*60,how:r.n+' recorded runs and your logged speed'};
+};
+/* logout button under the title, shown only when logged in */
+var out=document.createElement('button');out.type='button';out.id='topOut';out.textContent='Log out';
+document.querySelector('#side h1').after(out);
+function show(){out.hidden=!localStorage.getItem('tsauth.session');}
+out.onclick=function(){if(!confirm('Log out of Trackside on this device?'))return;var b=Array.from(document.querySelectorAll('#account button')).find(function(x){return x.textContent==='Log out';});if(b)b.click();show();};
+show();setInterval(show,2000);stars();
+road=null;drawNear();
+})();
+</script>
+<script>
+(function(){
+/* Run choice instead of a number */
+new Array('lRun','cRun').forEach(function(id){
+  var old=$(id); if(!old)return;
+  var sel=document.createElement('select'); sel.id=id; sel.className=old.className;
+  new Array(new Array('','Not sure'),new Array('MANILDRA-BOUND','Manildra-bound'),new Array('POST-MANILDRA','Post-Manildra')).forEach(function(o){sel.add(new Option(o[1],o[0]));});
+  sel.value=old.value; var lab=old.closest('label'); old.replaceWith(sel); lab.firstChild.textContent='Run';
+});
+/* arrival times from recorded runs that were doing about your speed at the same place */
+var all0=runTimes, speed0=speedTo, seen=new Map();
+function speedHere(leg,arm,at,dir){ /* km/h of one recorded run around a point */
+  var lo=Math.max(0,at-3), a=minuteAt(leg,arm,lo), b=minuteAt(leg,arm,lo+6), km=6;
+  if(a===null||b===null){a=minuteAt(leg,arm,at);b=minuteAt(leg,arm,at+dir*3);km=3;}
+  if(a===null||b===null||a===b)return null;
+  return km/Math.abs(b-a)*60;
+}
+function matched(from,to,speed,type){
+  var a=onNet({lat:from[0],lng:from[1]}), b=onNet({lat:to[0],lng:to[1]}), man=onNet({lat:-33.19,lng:148.69});
+  if(!a||!b||netKm(a,b)<1)return null;
+  var key=a.arm+Math.round(a.at*2)+b.arm+Math.round(b.at*2)+'|'+speed+type;
+  if(seen.has(key))return seen.get(key);
+  var km=netKm(a,b), dir=a.arm===b.arm?(b.at>a.at?1:-1):-1, runs=new Array();
+  function atManildra(leg){if(!man||'EWNS'.charAt(leg[0])!==man.arm)return null;return minuteAt(leg,man.arm,man.at-2);}
+  JOURNEYS.forEach(function(j){
+    var start=null, v=null, i;
+    for(i=0;i<j.length;i++){
+      var x=minuteAt(j[i],a.arm,a.at); if(x!==null){start=x;v=speedHere(j[i],a.arm,a.at,dir);}
+      var y=minuteAt(j[i],b.arm,b.at);
+      if(start!==null&&y!==null&&y>start)break;
+    }
+    if(i===j.length)return;
+    var m=y-start; if(m>km*6||m<km/130*60)return;
+    if(type){
+      var been=j.map(atManildra).filter(function(t){return t!==null;});
+      if(type==='MANILDRA-BOUND'&&!been.some(function(t){return t>=y-1;}))return;
+      if(type==='POST-MANILDRA'&&!been.some(function(t){return t<=start+20;}))return;
+    }
+    runs.push({m:m,v:v});
+  });
+  /* closest speeds first: within 8, then 15, then 25 km/h, until there are 10 */
+  var use=null, band=null;
+  if(speed)new Array(8,15,25).some(function(w){
+    var l=runs.filter(function(r){return r.v!==null&&Math.abs(r.v-speed)<=w;});
+    if(l.length>=10){use=l;band=w;return true;}return false;
+  });
+  if(!use)use=runs;
+  var out=null;
+  if(use.length>=10){
+    var t=use.map(function(r){return r.m;}).sort(function(x,y){return x-y;});
+    var mean=function(l){return l.reduce(function(s,x){return s+x;},0)/l.length;};
+    var quick=mean(t.slice(0,Math.max(3,Math.ceil(t.length/10))));
+    out={n:t.length,avg:t[Math.floor(t.length/2)],quick:quick,hit:t.filter(function(x){return x<=quick+0.5;}).length,band:band};
+  }
+  seen.set(key,out);return out;
+}
+function current(from,to){
+  var g=latestLog(); if(!g)return null;
+  var type=/^(MANILDRA-BOUND|POST-MANILDRA)$/.test(g.run)?g.run:'';
+  return matched(from,to,lastOf(g).speed||0,type);
+}
+runTimes=function(from,to){return current(from,to)||all0(from,to);};
+speedTo=function(g,s){
+  var last=lastOf(g), from=new Array(last.lat,last.lng), to=new Array(s.lat,s.lng), km=trackKm(g,from,to);
+  var r=km>0&&latestLog()===g?current(from,to):null;
+  if(!r){var b=speed0(g,s);return b?{kmh:b.kmh,quick:b.quick,how:b.how+' (under 10 matching runs)'}:b;}
+  return {kmh:km/r.avg*60,quick:km/r.quick*60,how:r.n+(r.band?' runs doing about your speed here (within '+r.band+' km/h)':' runs, none close enough to your speed')};
+};
+passedAt=0;road=null;nearHtml='';drawNear();
 })();
 </script>
 </body>
