@@ -166,6 +166,11 @@ body.cloudy #colours{display:none}
 #topOut{font-size:12px;margin:2px 0 4px}
 #near .fav{display:block;margin-top:6px}
 #near .fav[aria-pressed=true]{background:#ffd54a;color:#3a2c00}
+#seenBtn{width:100%;min-height:56px;font-size:20px!important;font-weight:800;background:#d9480f;color:#fff;border:0;border-radius:8px}
+#bigView{position:fixed;inset:0;z-index:5000;background:#111;color:#fff;overflow:auto;text-align:center;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 24px}
+#bigView h1{font-size:34px;margin:16px 0}#bigView p{font-size:24px}#bigView b{font-size:34px}
+#bigView a,#bigView button{display:block;width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:0;border-radius:10px;font-size:24px;text-decoration:none;background:#444;color:#fff}
+#bigView a{background:#1c64d9;font-weight:800}#bigView [data-b=s]{background:#d9480f}#bigView[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -2354,6 +2359,118 @@ speedTo=function(g,s){
   return {kmh:km/r.avg*60,quick:km/r.quick*60,how:r.n+(r.band?' runs doing about your speed here (within '+r.band+' km/h)':' runs, none close enough to your speed')};
 };
 passedAt=0;road=null;nearHtml='';drawNear();
+})();
+</script>
+<script>
+(function(){
+function el(h){var d=document.createElement('div');d.innerHTML=h;return d.firstChild;}
+function cur(){return chaseId?logById(chaseId):null;}
+var bar=el('<div><button type="button" id="seenBtn">&#128065; Seen it</button><button type="button" id="bigBtn">Big view</button><label><input type="checkbox" id="awake"> Keep screen awake</label><small id="checkMsg"></small></div>');
+$('nearBox').prepend(bar);
+/* how close was the last estimate? */
+function check(lat,lng,when){
+  var g=cur(); if(!g)return;
+  var l=lastOf(g); if(when-l.time<120000)return;
+  var km=trackKm(g,new Array(l.lat,l.lng),new Array(lat,lng)), v=km>1&&speedTo(g,{lat:lat,lng:lng}); if(!v||!v.kmh)return;
+  var off=Math.round((when-(l.time+km/v.kmh*3600000))/60000);
+  $('checkMsg').textContent=off===0?'Last estimate was spot on.':'Train was '+Math.abs(off)+' min '+(off>0?'later':'earlier')+' than estimated.';
+}
+$('chasePanel').addEventListener('submit',function(){
+  var m=$('cWhere').textContent.match(/(-?[\d.]+), (-?[\d.]+)/);
+  if(m)check(+m[1],+m[2],new Date($('cTime').value).getTime()||Date.now());
+  setTimeout(push,0);
+},true);
+function fillForm(s){
+  window.chasePicked('c:at',{lat:s.lat,lng:s.lng});
+  $('cTime').value=localInput(s.time);$('cSpeed').value=s.speed===null?'':s.speed;
+}
+function redo(g){passedAt=0;road=null;nearHtml='';saveLogs();drawLogs();syncRoute();plan(g).then(function(){saveLogs();drawLogs();});}
+/* one tap sighting */
+$('seenBtn').onclick=function(){
+  if(!navigator.geolocation){alert('No location on this device.');return;}
+  var b=this;b.disabled=true;
+  navigator.geolocation.getCurrentPosition(function(p){
+    b.disabled=false;var when=Date.now(), lat=p.coords.latitude, lng=p.coords.longitude, g=cur();
+    if(!g){$('beginChase').click();window.chasePicked('c:at',{lat:lat,lng:lng});alert('Location and time are filled in. Add the speed and destination, then Save.');return;}
+    var sp=prompt('Train speed in km/h (0 if stopped)',lastOf(g).speed===null?'':lastOf(g).speed);if(sp===null)return;
+    check(lat,lng,when);
+    var s={time:when,lat:lat,lng:lng,speed:sp.trim()===''?null:Math.max(0,+sp||0),notes:''};
+    g.sightings.push(s);fillForm(s);redo(g);push();
+  },function(){b.disabled=false;alert('Could not get your location.');},{enableHighAccuracy:true,timeout:15000});
+};
+/* screen stays on */
+var lock=null;
+function wake(){if($('awake').checked&&navigator.wakeLock)navigator.wakeLock.request('screen').then(function(l){lock=l;}).catch(function(){$('checkMsg').textContent='This phone would not keep the screen on.';});}
+$('awake').onchange=function(){if(this.checked){if(!navigator.wakeLock)$('checkMsg').textContent='Keeping the screen on is not supported here.';wake();}else if(lock){lock.release();lock=null;}};
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')wake();});
+/* big view */
+var big=el('<div id="bigView" hidden></div>');document.body.appendChild(big);
+function paint(){
+  if(big.hidden)return;
+  var h='<button type="button" data-b="x">Close</button>', x=nearShown[0];
+  if(!x)h+='<h1>No spot to show</h1>';
+  else{
+    var s=x.s,e=trainEta(s),d=driveSecs(s),n=nearShown[1];
+    h+='<h1>'+esc(s.name)+'</h1><p>'+(e&&e.eta?'Train <b>'+hhm(e.eta)+'</b> in <b>'+dur((e.eta-Date.now())/60000)+'</b>':'No train time')+'</p><p>Drive <b>'+dur(d/60)+'</b>, arrive <b>'+hhm(Date.now()+d*1000)+'</b></p><a target="_blank" rel="noopener" href="'+goUrl(s)+'">&#10148; Go</a>'+(n?'<p class="next">Then: '+esc(n.s.name)+'</p>':'');
+  }
+  h+='<button type="button" data-b="s">Seen it</button>';
+  if(big.getAttribute('data-h')!==h){big.innerHTML=h;big.setAttribute('data-h',h);}
+}
+big.onclick=function(e){var b=e.target.closest('[data-b]');if(!b)return;if(b.getAttribute('data-b')==='x')big.hidden=true;else $('seenBtn').click();};
+$('bigBtn').onclick=function(){big.hidden=false;drawNear();paint();};
+setInterval(paint,5000);
+/* friends and shared chase */
+var fr=el('<div id="friends"><h2>Friends</h2><form id="frForm"><input id="frName" placeholder="Their username" autocapitalize="none" autocorrect="off"><button type="submit">Send request</button></form><div id="frList"></div><label><input type="checkbox" id="share"> Share my sightings with friends</label><div id="frChases"></div><small id="frMsg"></small></div>');
+$('nearBox').appendChild(fr);
+try{$('share').checked=localStorage.getItem('trackside.share')==='1';}catch(e){}
+function token(){try{return JSON.parse(localStorage.getItem('tsauth.session')).token;}catch(e){return null;}}
+function call(fn,args){
+  if(!token())return Promise.reject(new Error('Log in to use friends.'));
+  var h={'Content-Type':'application/json',apikey:SUPABASE_KEY};
+  return fetch(SUPABASE_URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:h,body:JSON.stringify(Object.assign({p_token:token()},args))})
+    .then(function(r){if(r.status===404)throw new Error('Friends are not set up in Supabase yet.');if(!r.ok)throw new Error('Could not reach friends.');return r.json();})
+    .then(function(j){if(j.error)throw new Error(j.error==='signed_out'?'Please log in again.':j.error);return j;});
+}
+function fail(e){$('frMsg').textContent=e.message;}
+function friends(what,name){
+  call('ts_friend',{p_do:what||'list',p_user:name||''}).then(function(j){
+    $('frMsg').textContent=what==='add'?'Request sent.':'';
+    $('frList').innerHTML=j.list.map(function(f){var n=esc(f.username).replace(/"/g,'&quot;');
+      return '<p data-n="'+n+'">'+n+(f.state==='incoming'?' wants to be friends <button type="button" data-f="accept">Accept</button>':f.state==='sent'?' (request sent)':'')+' <button type="button" data-f="remove">'+(f.state==='incoming'?'Decline':'Remove')+'</button></p>';}).join('');
+  }).catch(fail);
+}
+$('frForm').onsubmit=function(e){e.preventDefault();var n=$('frName').value.trim();if(n)friends('add',n);$('frName').value='';};
+$('frList').onclick=function(e){var b=e.target.closest('[data-f]');if(!b)return;var w=b.getAttribute('data-f');if(w==='remove'&&!confirm('Remove this person?'))return;friends(w,b.parentNode.getAttribute('data-n'));};
+function push(){
+  var g=cur();if(!g||!$('share').checked||follow)return;
+  var l=lastOf(g);call('ts_chase',{p_data:{run:g.run,locos:g.locos,origin:g.origin,dest:g.dest,time:l.time,lat:l.lat,lng:l.lng,speed:l.speed}}).catch(fail);
+}
+var follow=null, chases=new Array();
+function pull(){
+  if(!token()||document.visibilityState!=='visible')return;
+  call('ts_chase',{p_data:null}).then(function(j){
+    chases=j.chases;
+    $('frChases').innerHTML=chases.map(function(c,i){return '<p><b>'+esc(c.username)+'</b> saw '+esc(c.data.locos||c.data.run||'a train')+' at '+hhm(c.data.time)+' <button type="button" data-i="'+i+'">'+(follow===c.username?'Stop following':'Follow')+'</button></p>';}).join('');
+    var c=chases.find(function(c){return c.username===follow;});if(c)apply(c.data);
+  }).catch(fail);
+}
+function apply(d){
+  var g=cur(), s={time:+d.time,lat:+d.lat,lng:+d.lng,speed:d.speed===null?null:+d.speed,notes:''};
+  if(!s.time||!isFinite(s.lat)||!isFinite(s.lng))return;
+  if(g&&g.sightings.some(function(x){return x.time===s.time;}))return;
+  if(!g){$('beginChase').click();g={id:'t'+Date.now(),sightings:new Array(),path:null,destAt:null,destLabel:'',wagons:''};LOGS.push(g);chaseId=g.id;try{localStorage.setItem('trackside.chase',g.id);}catch(e){}}
+  g.chase=true;g.run=String(d.run||'');g.locos=String(d.locos||'');g.origin=String(d.origin||'');g.dest=String(d.dest||'');g.path=null;
+  g.sightings.push(s);g.sightings.sort(function(a,b){return a.time-b.time;});
+  new Array('Run','Locos','Origin','Dest').forEach(function(k){$('c'+k).value=g[k.toLowerCase()];});
+  fillForm(s);redo(g);
+}
+$('frChases').onclick=function(e){var b=e.target.closest('[data-i]');if(!b)return;var c=chases[+b.getAttribute('data-i')];
+  if(follow===c.username){follow=null;pull();return;}
+  if(cur()&&!confirm('Replace your current chase with '+c.username+'\u2019s train?'))return;
+  if(cur())window.endChase();follow=c.username;pull();};
+$('share').onchange=function(){try{localStorage.setItem('trackside.share',this.checked?'1':'');}catch(e){}if(this.checked){follow=null;push();}else call('ts_chase',{p_data:{}}).catch(fail);};
+friends();pull();setInterval(pull,20000);setInterval(function(){if(!$('frList').innerHTML)friends();},30000);
+var tab=$('tabN');tab.addEventListener('click',function(){friends();pull();});
 })();
 </script>
 </body>
