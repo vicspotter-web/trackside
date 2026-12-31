@@ -177,6 +177,8 @@ body.cloudy #colours{display:none}
 #nfPop h2{margin:0 0 8px;color:#b00000}#nfOk{width:100%;min-height:48px;background:#d50000;color:#fff;border:0;border-radius:8px;font-size:17px;font-weight:700}
 #nfBar{position:fixed;top:0;left:0;right:0;z-index:5400;pointer-events:none;background:#d50000;color:#fff;font-weight:700;font-size:13px;text-align:center;padding:calc(env(safe-area-inset-top,0px) + 3px) 8px 3px}
 #nfPop[hidden],#nfBar[hidden]{display:none}
+.priv{display:inline-block;margin-top:4px;background:#5b2a86;color:#fff;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:700}
+.anote{background:#eef4ff;color:#16202c;border-left:3px solid #1c64d9;padding:4px 6px}
 </style>
 </head>
 <body>
@@ -2519,6 +2521,83 @@ function check(){
   else{document.getElementById('nfText').textContent='You are about '+far+' from a no-fly zone pin - Check Ok2Fly App';pop.hidden=false;bar.hidden=true;}
 }
 setInterval(check,3000);check();
+})();
+</script>
+<script>
+(function(){
+function el(h){var d=document.createElement('div');d.innerHTML=h;return d.firstChild;}
+function q(t){return esc(t).replace(/"/g,'&quot;');}
+/* private and access flags */
+function isPrivate(s){return /\bpriv(ate)?\b/i.test(s.name+' '+(s.notes||''));}
+var BADGE='<span class="priv">&#9888; May be private</span>';
+var hp=el('<label><input type="checkbox" id="hidePriv"> Hide spots that may be private</label>');
+$('near').before(hp);
+var shown0=shownOnMap;
+shownOnMap=function(s){return !($('hidePriv').checked&&isPrivate(s))&&shown0(s);};
+$('hidePriv').onchange=function(){road=null;nearHtml='';render();drawNear();};
+function badges(){
+  Array.from(document.querySelectorAll('#near .card')).forEach(function(c){
+    var x=nearShown[+c.getAttribute('data-near')], info=c.querySelector('.info');
+    if(x&&info&&!x.s.crossing&&isPrivate(x.s)&&!c.querySelector('.priv'))info.insertAdjacentHTML('beforeend',BADGE);
+  });
+}
+new MutationObserver(badges).observe($('near'),{childList:true});
+/* spot notes written by VicSpotter */
+var notes=new Array(), admin=false, seenData='';
+function key(s){return s.lat.toFixed(5)+','+s.lng.toFixed(5);}
+function block(s){
+  var h=notes.filter(function(n){return n.spot===key(s);}).map(function(n){
+    return '<p class="anote"><strong>Note from '+esc(n.author)+':</strong> '+esc(n.body)+(admin?' <button type="button" data-del="'+n.id+'">Delete</button>':'')+'</p>';}).join('');
+  if(admin)h+='<p><button type="button" data-add="'+key(s)+'">Add note</button></p>';
+  return h;
+}
+var det0=detailHtml;
+detailHtml=function(s){return det0(s).replace(/<\/div>$/,block(s)+'</div>');};
+var pop0=popup;
+popup=function(s){var p=pop0(s);return typeof p==='string'?p+(isPrivate(s)?BADGE:'')+block(s):p;};
+function token(){try{return JSON.parse(localStorage.getItem('tsauth.session')).token;}catch(e){return null;}}
+function call(fn,args){
+  if(!token())return Promise.reject(new Error('Log in first.'));
+  return fetch(SUPABASE_URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:{'Content-Type':'application/json',apikey:SUPABASE_KEY},body:JSON.stringify(Object.assign({p_token:token()},args))})
+    .then(function(r){if(!r.ok)throw new Error(r.status===404?'Notes are not set up in Supabase yet.':'Could not reach the server.');return r.json();})
+    .then(function(j){if(j.error)throw new Error(j.error);return j;});
+}
+function load(what,spot,body,id){
+  if(!token()){admin=false;return;}
+  call('ts_note',{p_do:what||'list',p_spot:spot||'',p_body:body||'',p_id:id||0}).then(function(j){
+    var d=JSON.stringify(j);if(d===seenData)return;seenData=d;
+    notes=j.notes;admin=j.owner; /* only VicSpotter can write */nearHtml='';drawNear();if(what)map.closePopup();
+  }).catch(function(e){if(what)alert(e.message);});
+}
+document.addEventListener('click',function(e){
+  var a=e.target.closest&&e.target.closest('[data-add],[data-del]');if(!a)return;
+  e.stopPropagation();
+  if(a.hasAttribute('data-add')){var t=prompt('Note for this spot (everyone with an account can read it)');if(t&&t.trim())load('add',a.getAttribute('data-add'),t);}
+  else if(confirm('Delete this note?'))load('delete','','',+a.getAttribute('data-del'));
+},true);
+load();setInterval(load,60000);
+/* loco history from your train log */
+var hist=el('<div><h2>Loco history</h2><input type="search" id="locoFind" placeholder="Search a loco"><div id="locoList"></div></div>');
+$('side').appendChild(hist);
+var last='', counts={};
+function history(){
+  var m={};
+  LOGS.forEach(function(g){
+    String(g.locos||'').toUpperCase().split(/[\s,+&\/]+/).filter(Boolean).forEach(function(l){
+      var h=m[l]||(m[l]={times:0,at:0,g:null}), t=lastOf(g).time;h.times++;if(t>h.at){h.at=t;h.g=g;}
+    });
+  });
+  var f=$('locoFind').value.trim().toUpperCase();
+  var html=Object.keys(m).filter(function(l){return l.indexOf(f)>=0;}).sort(function(a,b){return m[b].at-m[a].at;}).map(function(l){
+    var h=m[l], s=lastOf(h.g);
+    return '<p><b>'+q(l)+'</b>: logged on '+h.times+' train'+(h.times>1?'s':'')+', last '+new Date(h.at).toLocaleDateString('en-AU')+(h.g.dest?' heading to '+esc(h.g.dest):'')+' <a target="_blank" rel="noopener" href="https://www.google.com/maps?q='+s.lat+','+s.lng+'">where</a></p>';
+  }).join('')||'<small>Locos you log will appear here.</small>';
+  if(html!==last){$('locoList').innerHTML=html;last=html;}
+  /* tell you when a newly logged loco has been seen before */
+  Object.keys(m).forEach(function(l){if(counts[l]&&m[l].times>counts[l]&&$('checkMsg'))$('checkMsg').textContent='You have logged '+l+' before ('+m[l].times+' trains now).';counts[l]=m[l].times;});
+}
+$('locoFind').oninput=history;history();setInterval(history,5000);
+road=null;nearHtml='';drawNear();badges();
 })();
 </script>
 </body>
